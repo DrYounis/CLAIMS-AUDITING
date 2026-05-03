@@ -1,0 +1,50 @@
+import { Command } from "commander";
+import { Orchestrator } from "./orchestrator";
+import { consoleLogger } from "./logger";
+import { config } from "./config";
+import fs from "fs";
+import path from "path";
+
+const program = new Command();
+
+program
+  .name("claims-audit")
+  .description("NPHIES Claims Audit Automation v2.0")
+  .version("2.0.0")
+  .requiredOption("--excel <path>", "Path to the NPHIES Excel claims file")
+  .option("--headless", "Run browser in headless mode (hidden)", false)
+  .option("--limit <n>", "Process only the first N bundles", (v) => parseInt(v, 10), 0)
+  .option("--dry-run", "Skip NPHIES portal calls, generate CSV with Excel data only", false)
+  .option("--skip-pdf", "Skip downloading and analyzing PDF attachments", false)
+  .parse();
+
+const opts = program.opts();
+
+async function main(): Promise<void> {
+  const excelPath = path.resolve(opts.excel);
+
+  if (!fs.existsSync(excelPath)) {
+    consoleLogger.error(`Excel file not found: ${excelPath}`);
+    process.exit(1);
+  }
+
+  if (!opts.dryRun && !config.portals.nphies.username) {
+    consoleLogger.warn("NPHIES_USERNAME is empty — NPHIES lookups will fail");
+  }
+
+  try {
+    const orchestrator = new Orchestrator();
+    await orchestrator.run({
+      excelPath,
+      headless: opts.headless,
+      limit: opts.limit || 0,
+      dryRun: opts.dryRun,
+      skipPdf: opts.skipPdf,
+    });
+  } catch (error) {
+    consoleLogger.error(error);
+    process.exit(1);
+  }
+}
+
+main();

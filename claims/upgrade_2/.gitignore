@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.env
+output/*.csv
+logs/*.log
+downloads/
+*.tsbuildinfo
+data/*.xlsx
