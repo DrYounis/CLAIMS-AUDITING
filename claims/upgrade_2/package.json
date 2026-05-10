@@ -7,6 +7,7 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
+    "dashboard": "tsx src/server/server.ts",
     "clean": "rm -rf dist"
   },
   "dependencies": {
@@ -17,6 +18,8 @@
     "commander": "^12.0.0",
     "dotenv": "^16.3.1",
     "exceljs": "^4.4.0",
+    "express": "^5.2.1",
+    "multer": "^2.1.1",
     "p-retry": "^6.2.0",
     "pdf-parse": "^2.4.5",
     "pino": "^8.17.2",
@@ -26,6 +29,8 @@
     "zod": "^3.22.4"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/multer": "^2.1.0",
     "@types/node": "^20.10.6",
     "tsx": "^4.7.0",
     "typescript": "^5.3.3"

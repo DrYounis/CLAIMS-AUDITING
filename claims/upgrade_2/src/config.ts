@@ -1,5 +1,5 @@
 import dotenv from "dotenv";
-dotenv.config();
+dotenv.config({ override: true });
 
 export const config = {
   portals: {
@@ -8,51 +8,23 @@ export const config = {
         "https://sso.nphies.sa/auth/realms/sehaticoreprod/protocol/openid-connect/auth?client_id=community&redirect_uri=https%3A%2F%2Fportal.nphies.sa%2Fcommunity%2Fsolutions%2Flist&response_type=code&scope=openid&ui_locales=en",
       portalUrl: "https://portal.nphies.sa/community/solutions/list",
       viewerUrl: "https://viewer.nphies.sa/LightFHIR/tracking/claim",
+      dashboardUrl: "https://viewer.nphies.sa/LightFHIR/tracking/dashboard",
       username: process.env.NPHIES_USERNAME || "",
       password: process.env.NPHIES_PASSWORD || "",
       selectors: {
-        kcUsername: "#username",
-        kcPassword: "#password",
-        kcLoginBtn: "#kc-login",
-        searchInput:
-          "input[placeholder*='claim'], input[placeholder*='مطالبة'], input[type='text']:first-of-type",
-        searchBtn:
-          'button:has-text("Search"), button[type="submit"], button:has-text("بحث")',
-        specifierAddBtn:
-          'button:has-text("Add"), button:has-text("Specifier"), button:has-text("+")',
-        specifierTypeSelect: "mat-select",
-        specifierTypeOption: 'mat-option:has-text("Bundle")',
-        specifierValueInput: "input[type='text']",
-        resultRow:
-          "table tbody tr:first-child, mat-row:first-child, .mat-mdc-row:first-child",
-        dateRangeSelect: "mat-select",
-        dateRangeOption: 'mat-option:has-text("6")',
-        moreDetailsBtn:
-          'button:has-text("Show More"), button:has-text("More Detail")',
-        supportingTab:
-          'mat-tab-header :has-text("Supporting"), a:has-text("Supporting")',
-        fileNumber:
-          "[data-field='fileNumber'], .file-number, td:contains('File')",
-        admissionDate:
-          "[data-field='admissionDate'], .admission-date, td:contains('Admission')",
-        dischargeDate:
-          "[data-field='dischargeDate'], .discharge-date, td:contains('Discharge')",
-        coverageStart:
-          "td:nth-child(5), [data-field='coverageStart']",
-        coverageEnd:
-          "td:nth-child(6), [data-field='coverageEnd']",
-        patientId:
-          "td:nth-child(2), [data-field='patientId']",
-        preAuthRef:
-          "td:nth-child(3), [data-field='preAuthRef']",
-        status:
-          "td:nth-child(4), [data-field='status']",
-        attachmentsSection:
-          "[data-field='attachments'], .attachments, #attachments, a:contains('Attachment')",
-        attachmentList:
-          ".attachment-list, [class*='attachment'], table.attachments tbody tr",
-        attachmentFile:
-          ".attachment-file, a[href*='attachment'], .file-link",
+        kcUsername: "#username, input[name='username']",
+        kcPassword: "#password, input[name='password']",
+        kcLoginBtn: '#kc-login, button[type="submit"]:has-text("Sign in"), button:has-text("Login")',
+        navClaims: 'a[href*="tracking/claim"], a:has-text("Claims"), a:has-text("claims")',
+        specifierAddBtn: 'button:has-text("Add Specifier"), button:has-text("Add specifier"), button.pink, button[role="button"]:has-text("Add"), button:has-text("+ Specifier")',
+        specifierCheckbox: 'label:has-text("Bundle ID"), mat-checkbox:has-text("Bundle ID"), input[aria-label*="Bundle"]',
+        specifierValueInput: 'input[placeholder*="Bundle"], input[placeholder*="bundle"], input[type="text"]:not([id*="search"])',
+        dateRangeSelect: 'mat-select[aria-label*="Date"], mat-select[aria-label*="date"], mat-select',
+        dateRangeOption: 'mat-option:has-text("6"), mat-option:has-text("Last 6")',
+        searchBtn: 'button:has-text("Search"), button[type="submit"], button:has-text("بحث")',
+        resultRow: 'table tbody tr:first-child, mat-row:first-child, .mat-mdc-row:first-child, tr[role="row"]:first-child',
+        moreDetailsBtn: 'button:has-text("Show More"), button:has-text("More Detail"), button:has-text("Show more details"), button:has-text("Show more"), a:has-text("Show More Details"), :has-text("Show More Details"), button:has-text("Details"), [aria-label*="Show" i], [aria-label*="More" i], [mat-icon-button]:has-text("more"), span:has-text("Show More")',
+        supportingTab: '.mat-mdc-tab:has-text("Supporting"), .mat-tab-label:has-text("Supporting"), div[role="tab"]:has-text("Supporting"), mat-tab:has-text("Supporting"), button:has-text("Supporting"), a:has-text("Supporting"), :has-text("Supporting Info")',
       },
     },
   },
@@ -81,6 +53,7 @@ Return ONLY valid JSON with keys: patientName, patientId, admissionDate, dischar
   },
   browser: {
     headless: false,
+    otpMode: (process.env.OTP_MODE || "auto") as "auto" | "manual",
     viewport: { width: 1440, height: 900 },
     userAgent:
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -89,5 +62,17 @@ Return ONLY valid JSON with keys: patientName, patientId, admissionDate, dischar
   audit: {
     amountTolerance: 0.01,
     maxDaysMismatch: 3,
+    medicalDocKeywords: [
+      "discharge summary",
+      "discharge",
+      "medical file",
+      "medical report",
+      "medical record",
+      "clinical summary",
+      "patient summary",
+      "medical document",
+      "medical",
+      "clinical",
+    ],
   },
 };

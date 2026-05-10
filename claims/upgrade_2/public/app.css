@@ -1,0 +1,72 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f0f2f5; color: #333; min-height: 100vh; display: flex; flex-direction: column; }
+
+header { background: #1a237e; color: white; padding: 12px 24px; display: flex; align-items: center; gap: 12px; font-size: 14px; }
+header h1 { font-size: 18px; font-weight: 600; flex: 1; }
+
+.dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.dot.idle { background: #ffc107; }
+.dot.busy { background: #2196f3; animation: pulse 0.8s infinite; }
+.dot.ok { background: #4caf50; }
+.dot.err { background: #f44336; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+
+main { display: grid; grid-template-columns: 340px 1fr; gap: 16px; padding: 16px; flex: 1; }
+
+#panel-left { background: white; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.1); display: flex; flex-direction: column; max-height: calc(100vh - 100px); }
+#panel-right { background: white; border-radius: 8px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); overflow-y: auto; max-height: calc(100vh - 100px); }
+
+#drop-zone { border: 2px dashed #ccc; border-radius: 8px; margin: 12px; padding: 24px; text-align: center; cursor: pointer; transition: border-color 0.2s; }
+#drop-zone:hover, #drop-zone.drag-over { border-color: #1a237e; background: #e8eaf6; }
+#drop-zone .drop-icon { font-size: 32px; margin-bottom: 8px; }
+#drop-zone p { margin: 4px 0; font-size: 14px; }
+#drop-zone .hint { color: #999; font-size: 12px; }
+
+#excel-info { padding: 8px 12px; background: #e8f5e9; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+#excel-info.hidden { display: none; }
+.btn-small { padding: 6px 12px; background: #1a237e; color: white; border: none; border-radius: 4px; font-size: 12px; cursor: pointer; }
+.btn-small:hover { background: #283593; }
+.btn-small:disabled { background: #ccc; cursor: not-allowed; }
+
+#guid-list { flex: 1; overflow-y: auto; min-height: 0; }
+.guid-row { padding: 10px 14px; border-bottom: 1px solid #f0f0f0; cursor: pointer; font-size: 13px; transition: background 0.1s; display: flex; justify-content: space-between; align-items: center; }
+.guid-row:hover { background: #f5f5f5; }
+.guid-row.selected { background: #e8eaf6; border-left: 3px solid #1a237e; }
+.guid-row .guid-short { font-family: monospace; font-size: 12px; color: #666; }
+.guid-row .icd10 { font-size: 11px; color: #999; }
+.guid-row .badge { font-size: 10px; padding: 2px 6px; border-radius: 3px; font-weight: 600; }
+.guid-row .badge-audited { background: #c8e6c9; color: #2e7d32; }
+.guid-row .badge-pending { background: #fff3e0; color: #e65100; }
+
+.section { margin-bottom: 20px; }
+.section h3 { font-size: 14px; font-weight: 600; margin-bottom: 8px; color: #1a237e; }
+.section table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.section th { background: #fafafa; padding: 6px 8px; text-align: left; font-size: 10px; text-transform: uppercase; color: #888; border-bottom: 2px solid #e0e0e0; }
+.section td { padding: 6px 8px; border-bottom: 1px solid #f0f0f0; }
+
+.step-note { font-size: 12px; color: #888; margin-bottom: 6px; }
+.step-badge { display: inline-block; padding: 6px 12px; border-radius: 4px; font-size: 12px; font-weight: 500; margin: 4px 0; }
+.step-badge.pending { background: #fff3e0; color: #e65100; }
+.step-badge.ok { background: #e8f5e9; color: #2e7d32; }
+
+#audit-btn { padding: 10px 24px; background: #1a237e; color: white; border: none; border-radius: 6px; font-size: 14px; cursor: pointer; transition: background 0.2s; }
+#audit-btn:hover { background: #283593; }
+#audit-btn:disabled { background: #ccc; cursor: not-allowed; }
+
+#audit-result { margin-top: 16px; }
+.audit-card { border: 1px solid #e0e0e0; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+.audit-card .ruling { font-size: 16px; font-weight: 700; margin-bottom: 4px; }
+.audit-card .ruling.VALID { color: #2e7d32; }
+.audit-card .ruling.PARTIALLY_VALID { color: #e65100; }
+.audit-card .ruling.INVALID { color: #c62828; }
+.audit-card .meta { font-size: 12px; color: #888; margin-bottom: 8px; }
+.audit-card .field { display: inline-block; margin-right: 16px; margin-bottom: 4px; font-size: 12px; }
+.audit-card .field strong { color: #555; }
+
+footer { padding: 10px 24px; background: #fafafa; border-top: 1px solid #e0e0e0; font-size: 12px; color: #888; display: flex; gap: 8px; align-items: center; }
+footer code { background: #f0f0f0; padding: 1px 4px; border-radius: 2px; font-size: 11px; }
+
+#empty-state { text-align: center; padding: 60px 20px; color: #999; }
+#empty-state p { font-size: 16px; }
+
+.hidden { display: none !important; }

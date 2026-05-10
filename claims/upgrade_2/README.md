@@ -1,38 +1,49 @@
 # NPHIES Claims Audit v2.0
 
-> Node.js / TypeScript rewrite of the Python CLAIMS audit automation tool.
-> Built for auditing NPHIES insurance claims — Excel ingestion → portal verification → PDF analysis → enriched CSV output.
+> Node.js / TypeScript automation bot for auditing NPHIES insurance claims.
+> Pipeline: Excel → Portal Login → GUID Search → PDF Download → **AI Medical Review** → Audited Excel Output.
 
-## Status
+## Status (as of 2026-05-07)
 
 | Component | Status | Notes |
 |---|---|---|
-| Excel parser | ✅ Working | 3,925 rows parsed correctly with dynamic column mapping (Arabic + English headers) |
-| Browser launch | ✅ Working | Playwright Chromium on ARM64 Linux; Mac support via bundled Chromium |
-| SSO login (username/password) | ✅ Working | Auto-fills credentials on `sso.nphies.sa` Keycloak form |
-| OTP step | ✅ Prompt works | Terminal prompts `Enter NPHIES OTP:` — user types code from phone. Login completion past OTP needs live verification on Mac |
-| Bundle search | ⚠️ Incomplete | Search UI selectors need live verification after successful login. The portal loads a speedometer animation; the actual search form (mat-select, specifier inputs) was not reachable because login did not fully complete during testing |
-| PDF download + analysis | ⚠️ Written, untested | `downloadAndAnalyzeAttachments` method exists, wired into orchestrator, but never exercised because login/search didn't complete |
-| Medical justification rules | ✅ Implemented | Service category + ICD-10 + item code validation logic in `src/validators/medical.ts` |
-| Decision engine | ✅ Implemented | Combines NPHIES status, medical rules, PDF analysis into APPROVED / REJECTED / PENDING |
-| CSV output | ✅ Working | 28 columns including NPHIES data, PDF findings, medical status, final decision |
-| DeepSeek PDF analysis | ⚠️ Configured, untested | API key in `.env` — DeepSeek-V3 for text extraction, DeepSeek-OCR fallback for scanned PDFs |
+| Excel parser | ✅ Working | Dynamic column mapping (Arabic + English headers) |
+| Browser launch | ✅ Working | Playwright Chromium with persistent session |
+| SSO login | ✅ Working | Auto-fill credentials; `--wet` for browser-only OTP |
+| Session persistence | ✅ Working | `./wet.sh` keeps browser open; warm session skips relogin |
+| Bundle search | ✅ Working | Date range, specifier, GUID entry, result click — all live-tested |
+| PDF download | ✅ Working | Text-based `.pdf` locator finds downloads in Supporting Info tab |
+| Medical rules (static) | ✅ Working | Service category + ICD-10 + item code validation |
+| AI medical review | ✅ Working | DeepSeek-V3: 5-dimension MOH audit with per-item justification |
+| Excel output | ✅ Working | Writes audited `.xlsx` to `output/` with cell updates |
+| HTML dump fallback | ✅ Working | Saves `debug-page.html` when PDFs not found |
 
-### What works right now
-- Parses Excel files with any mix of Arabic/English column headers
-- Auto-detects columns in 2 passes (exact match → partial match)
-- Deduplicates by Bundle ID (one NPHIES lookup per bundle, cached for all line items)
-- Launches headless Chromium, navigates to NPHIES viewer → SSO redirect
-- Auto-fills username + password on the Keycloak SSO login form
-- Detects OTP field (`input#totp` / `input[name='otp-number']`) and prompts user in terminal
-- Generates CSV output even in dry-run mode (28 columns, BOM for Excel compatibility)
-- TypeScript compiles cleanly with zero errors
+---
 
-### What still needs to be done
-1. **Complete login flow on Mac** — After OTP entry, verify the page redirects to `viewer.nphies.sa/LightFHIR/tracking/claim` (not stuck on SSO). May need to increase wait times or handle a second redirect.
-2. **Discover search UI selectors** — Once logged in, the portal shows a claim search interface with Angular Material (`mat-select`, `mat-option`, input fields). Current selectors are educated guesses from the Python original and may not match the live portal. The search page currently shows a loading speedometer animation.
-3. **Test PDF download + DeepSeek analysis** — Requires a DeepSeek API key in `.env`. The `pdf-parse` library extracts text; DeepSeek-V3 analyzes it for diagnoses, procedures, medications.
-4. **Handle rate limiting / CAPTCHAs** — NPHIES may throttle automated requests. The rate limiter is configured at 8 req/min but may need adjustment.
+## Quick Start
+
+```bash
+# One-command live test (wet mode):
+./wet.sh
+
+# AI audit test (offline — no browser needed):
+npx tsx test-ai-audit.ts
+```
+
+### Environment
+
+```env
+# NPHIES Portal
+NPHIES_USERNAME=your@email.com
+NPHIES_PASSWORD=yourpassword
+
+# OTP: "manual" = enter in browser, "auto" = terminal prompt + Mac Messages fallback
+OTP_MODE=manual
+
+# DeepSeek (for AI medical review)
+DEEPSEEK_API_KEY=sk-...
+DEEPSEEK_MODEL=deepseek-chat
+```
 
 ---
 
@@ -41,337 +52,156 @@
 ```
 upgrade_2/
 ├── src/
-│   ├── index.ts              # CLI entry point (commander)
-│   ├── orchestrator.ts       # Pipeline coordinator: Excel → NPHIES → PDF → Medical → CSV
-│   ├── config.ts             # Portal URLs, selectors, DeepSeek config, rate limits
-│   ├── types.ts              # Zod schemas: NPHIESResult, PDFAnalysisResult, EnrichedClaim
-│   ├── logger.ts             # Pino logger (console + file)
-│   ├── rate-limiter.ts       # Bottleneck rate limiter for NPHIES requests
-│   ├── csv-output.ts         # Fast-CSV writer with 28-column output
-│   ├── pdf-reader.ts         # pdf-parse + DeepSeek API integration
+│   ├── index.ts              # CLI entry (commander): --excel, --wet, --limit, --skip-pdf
+│   ├── orchestrator.ts       # Pipeline: Excel → Login → Search → PDF → Medical → Excel output
+│   ├── config.ts             # URLs, selectors, DeepSeek, rate limits, browser
+│   ├── types.ts              # Zod schemas + interfaces (NPHIESResult, AIReviewResult, ClaimRow...)
+│   ├── logger.ts             # Pino: console + file output
+│   ├── rate-limiter.ts       # Bottleneck rate limiter
+│   ├── pdf-reader.ts         # pdf-parse + DeepSeek text/OCR analysis
+│   ├── ai-reviewer.ts        # ★ AI MOH Auditor — 5-dimension claim review via DeepSeek
+│   ├── csv-output.ts         # Fast-CSV writer (legacy)
 │   ├── excel/
-│   │   ├── parser.ts         # ExcelJS streaming parser with 1-indexed column mapping
-│   │   └── column-map.ts     # Dynamic header detection (Arabic + English)
+│   │   ├── parser.ts         # ExcelJS streaming parser
+│   │   ├── column-map.ts     # Arabic/English header mapping
+│   │   └── output-writer.ts  # Writes audit results back to Excel
 │   └── validators/
-│       ├── nphies.ts         # Playwright automation: SSO login, OTP prompt, bundle search, PDF download
-│       └── medical.ts        # Medical justification rules (ICD-10, service category, amounts)
-├── .env                      # Credentials (DO NOT COMMIT)
-├── .env.example              # Template for .env
-├── setup.sh                  # Mac setup: npm install → playwright install → build
-├── run.sh                    # Mac runner: passes args to built Node.js app
-├── package.json
-└── tsconfig.json
+│       ├── nphies.ts         # Playwright: login, search, PDF download
+│       └── medical.ts        # Static medical justification rules
+├── test-ai-audit.ts          # ★ Standalone AI audit test (offline, no browser)
+├── test-ai-review.ts         # Lightweight AI review test
+├── wet.sh                    # Quick live test entry point
+├── run.sh                    # General runner with --headless default
+├── start.sh                  # Hardcoded run for specific file
+├── .env / .env.example       # Credentials and config
+├── input /                   # Drop PDF + Excel here for AI audit tests
+├── output/                   # Audited Excel + AI audit reports
+├── downloads/                # PDFs from portal (per GUID folder)
+├── PROTOCOLS/                # MOH audit protocol + LOS reference
+└── browser-session/          # Persistent Chromium profile (cookies survive restarts)
 ```
 
 ---
 
-## Pipeline Flow
+## Entry Points
+
+### `./wet.sh` — Quick live test (recommended for daily use)
+```bash
+./wet.sh
+```
+- Processes first claim only (`--limit 1`)
+- Skips PDF analysis (`--skip-pdf`)
+- Visible browser — enter OTP directly in browser
+- Browser stays open after run (press Enter to close)
+- Session persists: next `./wet.sh` skips login
+
+### `node dist/index.js` — Full pipeline
+```bash
+node dist/index.js --excel "/path/to/claims.xlsx" --wet
+node dist/index.js --excel "/path/to/claims.xlsx" --limit 5 --skip-pdf
+node dist/index.js --excel "/path/to/claims.xlsx" --dry-run
+```
+
+**CLI flags:**
+| Flag | Effect |
+|---|---|
+| `--excel <path>` | (required) Path to NPHIES Excel claims file |
+| `--wet` | Limit 1, skip PDF, visible browser, browser-only OTP |
+| `--limit <n>` | Process first N bundles only |
+| `--skip-pdf` | Skip downloading/analyzing PDFs |
+| `--headless` | Hidden browser (headless mode) |
+| `--dry-run` | Parse Excel only, no portal calls |
+
+### `npx tsx test-ai-audit.ts` — AI audit test (offline)
+```bash
+# Uses files in input / folder:
+npx tsx test-ai-audit.ts
+```
+- Parses Excel → finds GUID rows
+- Converts PDF → MD
+- Runs 5-dimension AI audit via DeepSeek
+- Cross-validates against Excel
+- Outputs to `output/output-1/`
+
+---
+
+## AI Medical Review System
+
+The AI reviewer (`src/ai-reviewer.ts`) performs a 5-dimension MOH audit:
 
 ```
-┌──────────────┐
-│  Excel File  │  (.xlsx with claim rows)
-└──────┬───────┘
-       │  [1/5] Parse with ExcelJS
-       │  Dynamic column mapping (Arabic ↔ English)
-       │  Deduplicate by Bundle_ID
-       ▼
-┌──────────────┐
-│  Claim Rows  │  3,925 rows → 230 unique bundles
-└──────┬───────┘
-       │  [2/5] Launch Chromium browser
-       │  Navigate to viewer.nphies.sa
-       ▼
-┌──────────────┐
-│  SSO Login   │  Auto-fill username + password on Keycloak
-│              │  Detect OTP field → prompt user in terminal
-│              │  User types OTP → submit
-│              │  Wait for redirect to viewer.nphies.sa
-└──────┬───────┘
-       │  [3/5] For each unique bundle:
-       │  Navigate to tracking/claim page
-       │  Set date range → "Last 6 months"
-       │  Add specifier → type = "Bundle ID"
-       │  Enter bundle ID → click Search
-       ▼
-┌──────────────┐
-│  NPHIES      │  FOUND / NOT_FOUND / ERROR
-│  Lookup      │  Extract: admission date, discharge date,
-│              │  file number, coverage status, attachments count
-└──────┬───────┘
-       │  [4/5] For FOUND bundles (if --skip-pdf not set):
-       │  Click "Show More" → "Supporting" tab
-       │  Download attachment PDFs
-       │  Analyze with DeepSeek API:
-       │    - Diagnoses / ICD-10 codes
-       │    - Procedures
-       │    - Medications
-       │    - Patient name
-└──────┬───────┘
-       │  [5/5] Merge all results per row:
-       │  - NPHIES status + dates
-       │  - PDF analysis findings
-       │  - Medical justification rules
-       │  - Final decision (APPROVED / REJECTED / PENDING)
-       ▼
-┌──────────────┐
-│  CSV Output  │  28 columns, BOM-encoded
-│  (output/)   │  AUDITED_<filename>_<timestamp>.csv
-└──────────────┘
+┌─ 1. EXTRACTION ─── File #, Admission, Discharge, Visa #
+├─ 2. MEDICAL ────── Per-item justification with evidence from report
+├─ 3. LOS ────────── ER / WARD / ICU / DAY_CASE — justified?
+├─ 4. QUANTITY ───── Dosage/units reasonable for stay period?
+└─ 5. ADMIN ──────── Dates match? Signatures present?
+```
+
+**System prompt role:** Senior MOH auditor in Saudi Arabia, reviewing claims both medically and technically.
+
+**Output type: `AIReviewResult`** (defined in `types.ts`):
+```typescript
+{
+  fileNumber, admissionDate, dischargeDate, visaNumber,
+  losDays, losCategory, losJustified,
+  justification: "VALID" | "PARTIALLY_VALID" | "INVALID",
+  items: [{ itemCode, justified, reason }],
+  discrepancies: string[],
+  notes, rawResponse
+}
 ```
 
 ---
 
-## Setup (Mac)
+## Login & Session Flow
 
-### Prerequisites
-- **Node.js 20+** — Check with `node -v`
-- **npm** — Comes with Node.js
+1. `launch()` — Opens persistent Chromium (cookies in `browser-session/`)
+2. **Session pre-check** — If URL already `viewer.nphies.sa`, skip login entirely
+3. Navigate → SSO redirect → fill username/password → click login
+4. **OTP handled two ways:**
+   - `--wet` / `OTP_MODE=manual`: bot waits for you to enter OTP in browser. No terminal prompt.
+   - `OTP_MODE=auto`: tries Mac Messages, falls back to terminal prompt
+5. Redirect poll — 80 attempts × 1.5s waiting for `viewer.nphies.sa`
+6. **Post-run** — Browser stays open; next `./wet.sh` detects warm session
 
-### Install
+## PDF Download Flow
 
-```bash
-chmod +x setup.sh run.sh
-./setup.sh
-```
-
-Or manually:
-
-```bash
-npm install
-npx playwright install
-npm run build
-```
-
-### Configure `.env`
-
-Edit `.env` with your credentials (already pre-filled if you copied from `.env.example`):
-
-```env
-# NPHIES Portal credentials
-NPHIES_USERNAME=your@email.com
-NPHIES_PASSWORD=yourpassword
-
-# DeepSeek API (optional — needed for PDF analysis)
-DEEPSEEK_API_KEY=sk-...
-DEEPSEEK_MODEL=deepseek-chat
-
-# DeepSeek OCR (optional — fallback for scanned PDFs)
-DEEPSEEK_OCR_API_KEY=
-DEEPSEEK_OCR_URL=https://api.deepsee-ocr.ai/v1/ocr
-
-# Rate limiting
-NPHIES_RATE_LIMIT=8
-
-# Retry config
-MAX_RETRIES=3
-RETRY_BACKOFF_MS=2000
-```
+1. Search GUID → click result row
+2. Click "Show More Details" → click "Supporting Info" tab
+3. Wait for table render
+4. **Text search:** `page.locator('text=.pdf')` — finds any element with `.pdf` in visible text
+5. Retry up to 5 times (2s delays) for Angular lazy-loading
+6. Click element → capture download event → save to `downloads/<GUID>/`
+7. Filename normalization: strips double `.pdf.pdf` from NPHIES server
+8. Fallback: saves `debug-page.html` if no PDFs found
 
 ---
 
-## Usage
+## Project Files (Quick Reference)
 
-### Basic run
-
-```bash
-./run.sh /path/to/claims.xlsx
-```
-
-### Using sample files (included in `data/`)
-
-```bash
-./run.sh data/1013126-393323.xlsx
-./run.sh data/1013126-393323.xlsx --limit 5 --skip-pdf
-./run.sh data/1013126-393323.xlsx --dry-run
-```
-
-### With options
-
-```bash
-# Process only first 5 bundles (faster for testing)
-./run.sh /path/to/claims.xlsx --limit 5
-
-# Skip PDF downloads (faster, no DeepSeek needed)
-./run.sh /path/to/claims.xlsx --skip-pdf
-
-# Dry run (no NPHIES portal access, CSV from Excel data only)
-./run.sh /path/to/claims.xlsx --dry-run
-
-# Combine options
-./run.sh /path/to/claims.xlsx --limit 3 --skip-pdf
-```
-
-### OTP Flow
-
-When running live (not `--dry-run`), the script will:
-1. Open headless browser → navigate to NPHIES viewer
-2. Auto-fill username + password → submit
-3. Detect OTP field → print `Enter NPHIES OTP: ` in terminal
-4. **You type the 6-digit code from your phone/email and press Enter**
-5. Script continues automatically
-
-### Output
-
-CSV files are written to `output/` directory:
-```
-output/AUDITED_1013126-393323_2026-05-03T15-17-45.csv
-```
-
-### CSV Columns (28 total)
-
-| Column | Source | Description |
+| File | Purpose | Key exports |
 |---|---|---|
-| `Bundle_ID` | Excel | NPHIES bundle identifier (primary key) |
-| `National_ID` | Excel | Patient national ID / Iqama |
-| `Provider` | Excel | Healthcare provider name |
-| `Service_Category` | Excel | Nphies_Item / service type |
-| `Item_Code` | Excel | NPHIES item code |
-| `Item_Description` | Excel | Item_Desc |
-| `Qty_Claimed` | Excel | Quantity claimed |
-| `Qty_Approved` | Excel | Quantity approved |
-| `Net_Approved` | Excel | Net approved amount |
-| `ICD10_Code` | Excel | Diagnosis code |
-| `Original_Admission_Date` | Excel | From Excel |
-| `Original_Discharge_Date` | Excel | From Excel |
-| `NPHIES_Status` | NPHIES portal | FOUND / NOT_FOUND / ERROR / PENDING |
-| `NPHIES_Admission_Date` | NPHIES portal | From claim details |
-| `NPHIES_Discharge_Date` | NPHIES portal | From claim details |
-| `NPHIES_File_Number` | NPHIES portal | File reference number |
-| `NPHIES_Coverage_Active` | NPHIES portal | Yes / No / Unknown / N/A |
-| `NPHIES_Approval_Number` | NPHIES portal | Approval reference |
-| `NPHIES_Attachments_Count` | NPHIES portal | Number of attachments |
-| `PDF_Diagnoses` | DeepSeek analysis | Comma-separated diagnoses from PDFs |
-| `PDF_Procedures` | DeepSeek analysis | Comma-separated procedures from PDFs |
-| `PDF_Medications` | DeepSeek analysis | Comma-separated medications from PDFs |
-| `PDF_Patient_Name` | DeepSeek analysis | Patient name extracted from PDFs |
-| `PDF_Status` | PDF module | Summary: "X parsed, Y errors (Z total)" or "No PDFs" |
-| `Medical_Justification_Status` | Medical rules | VALID / PARTIALLY_VALID / INVALID |
-| `Medical_Justification_Notes` | Medical rules | Explanation of medical decision |
-| `Final_Decision` | Decision engine | APPROVED / REJECTED / PENDING |
-| `Decision_Reason` | Decision engine | Human-readable reason for decision |
+| `src/index.ts` | CLI entry point | — |
+| `src/orchestrator.ts` | Pipeline coordinator | `Orchestrator.run()` |
+| `src/config.ts` | All configuration | `config` object |
+| `src/types.ts` | Type definitions | `ClaimRow`, `NPHIESResult`, `AIReviewResult`, `AIReviewedItem` |
+| `src/ai-reviewer.ts` | AI MOH audit | `reviewDischargeReport(mdPath, claimRows)` |
+| `src/pdf-reader.ts` | PDF text extraction | `extractPdfText(path)`, `analyzePdf(path)` |
+| `src/validators/nphies.ts` | Portal automation | `NPHIESValidator` class |
+| `src/validators/medical.ts` | Static medical rules | `validateMedicalJustification()` |
+| `src/excel/parser.ts` | Excel parsing | `parseExcel(path)` |
+| `src/excel/output-writer.ts` | Excel output | `writeAuditedExcel()` |
+| `src/logger.ts` | Logging | `logger`, `consoleLogger` |
+| `src/rate-limiter.ts` | Rate limiting | `createLimiter()` |
 
 ---
 
-## Project Structure (File-by-File)
+## Known Issues
 
-### `src/index.ts` — CLI Entry Point
-- Uses `commander` for argument parsing
-- Flags: `--excel` (required), `--headless`, `--dry-run`, `--skip-pdf`, `--limit <n>`
-- Validates Excel file exists before launching
-- Instantiates `Orchestrator` and calls `run()`
-
-### `src/orchestrator.ts` — Pipeline Coordinator
-- **Stage 1:** Parse Excel → deduplicate by Bundle ID → optional limit
-- **Stage 2:** Launch Playwright browser
-- **Stage 3:** Login to NPHIES (SSO → OTP prompt)
-- **Stage 4:** For each bundle: search on NPHIES portal → cache results → download/analyze PDFs
-- **Stage 5:** Merge NPHIES + PDF + medical results → generate CSV
-- Contains `_decide()` method: combines all signals into APPROVED/REJECTED/PENDING
-- Contains `_summarizePdfs()`: aggregates PDF analysis across all attachments per bundle
-
-### `src/config.ts` — Configuration
-- Portal URLs: SSO, viewer, community portal
-- CSS selectors for login form, search UI, attachment download
-- DeepSeek API config (model, max tokens, analysis prompt)
-- Rate limiting: 8 requests/minute for NPHIES
-- Browser config: headless, viewport, user agent, slowMo
-
-### `src/types.ts` — Type Definitions (Zod)
-- `NPHIESResult`: Portal lookup result (status, dates, coverage, attachments)
-- `PDFAnalysisResult`: Parsed PDF content (diagnoses, procedures, meds, patient info)
-- `MedicalJustificationResult`: Medical rule evaluation
-- `EnrichedClaim`: Final row with all 28 fields
-- `ClaimRow`: Parsed Excel row
-- `AuditStats`: Summary statistics for CSV footer
-
-### `src/excel/parser.ts` — Excel Parser
-- Uses ExcelJS streaming reader (memory-efficient for large files)
-- 2-pass column detection: exact match → partial match
-- Maps Arabic and English column names to normalized fields
-- 0→1 index fix for Excel row numbers
-- Groups rows by Bundle ID for deduplication
-
-### `src/excel/column-map.ts` — Dynamic Column Mapper
-- Maintains dictionaries of Arabic and English column name variations
-- Handles common NPHIES Excel formats
-- Maps source columns to internal field names
-
-### `src/validators/nphies.ts` — NPHIES Portal Automation
-- Playwright browser automation
-- `launch()`: Start Chromium with anti-detection flags
-- `login()`: Navigate to viewer → SSO redirect → auto-fill credentials → detect OTP field → prompt user → wait for redirect
-- `searchByBundleId()`: Navigate to tracking/claim → set date range → add specifier → enter bundle ID → search → extract results
-- `downloadAndAnalyzeAttachments()`: Click "Show More" → "Supporting" tab → download PDFs → analyze with DeepSeek
-- In-memory cache for bundle lookups (avoids duplicate API calls)
-- Rate-limited via Bottleneck
-
-### `src/validators/medical.ts` — Medical Justification Rules
-- Validates service category + ICD-10 + item code combinations
-- Checks qty claimed vs qty approved discrepancies
-- Validates amounts against service category norms
-- Returns: VALID / PARTIALLY_VALID / INVALID with notes
-
-### `src/pdf-reader.ts` — PDF Analysis
-- Uses `pdf-parse` (v2) for text extraction from PDFs
-- Falls back to DeepSeek-OCR API for scanned/image-based PDFs
-- Sends extracted text to DeepSeek-V3 with structured prompt
-- Returns: diagnoses, procedures, medications, patient name, dates
-
-### `src/csv-output.ts` — CSV Writer
-- Uses `@fast-csv/format` for streaming output
-- BOM-prefixed for Excel compatibility
-- 28 columns with descriptive headers
-- Prints summary statistics on completion
-
-### `src/logger.ts` — Logging
-- Pino logger with pretty-print for console
-- File logging to `logs/` directory
-- Levels: debug, info, warn, error
-
-### `src/rate-limiter.ts` — Rate Limiter
-- Bottleneck-based rate limiter
-- Configurable requests per minute
-- Prevents NPHIES portal throttling
-
----
-
-## Decision Engine Logic
-
-The `_decide()` method in `orchestrator.ts` combines three signals:
-
-1. **NPHIES Status**
-   - NOT_FOUND → REJECTED
-   - ERROR → PENDING
-   - Coverage inactive → REJECTED
-
-2. **Medical Justification**
-   - INVALID → REJECTED
-   - PARTIALLY_VALID → PENDING (if not already REJECTED)
-
-3. **PDF Analysis** (informational, currently logged but not factored into decision)
-
-Default: APPROVED (only downgraded if a signal indicates a problem)
-
----
-
-## Known Issues & TODOs
-
-### Critical (blocks full pipeline)
-- [ ] **Post-login redirect** — After OTP submission, the page sometimes stays on `sso.nphies.sa` instead of redirecting to `viewer.nphies.sa`. May need to wait longer or navigate explicitly.
-- [ ] **Search UI selectors** — The post-login search page shows a loading animation. The `mat-select`, specifier input, and search button selectors from the Python version may not match the current Angular version of the portal. Needs live inspection after login.
-- [ ] **OTP is time-sensitive** — Each OTP expires quickly. The debug flow that triggers OTP then waits 120s often results in expired codes. The production flow (prompt → immediate submit) should work.
-
-### Medium priority
-- [ ] **DeepSeek API key** — Not yet tested with a valid key. The code is written but untested end-to-end.
-- [ ] **PDF download flow** — The "Show More" button and "Supporting" tab selectors need verification on a live claim that has attachments.
-- [ ] **Error recovery** — If a single bundle search fails, the current code catches it and marks that bundle as ERROR. No retry is implemented at the search level.
-- [ ] **Session persistence** — If the NPHIES session expires during a long run, there's no auto-relogin.
-
-### Low priority
-- [ ] **Parallel bundle searches** — Currently sequential. Could be parallelized with concurrency limits.
-- [ ] **Progress bar** — Terminal output is line-by-line. A progress bar would be nicer for large files.
-- [ ] **PDF decision weighting** — Currently PDF findings are logged but not factored into the final decision. Could add rules like "no matching diagnosis in PDF → REJECTED".
-- [ ] **Configurable selectors** — Move all CSS selectors to a JSON config file for easy tweaking without code changes.
+- **NPHIES session expires** — server-side timeout ~30 min. Browser stays open but may need relogin.
+- **Angular lazy-loading** — Supporting Info table data sometimes loads after initial render. Retry loop handles this.
+- **PDF filename double-extension** — NPHIES server sends `.pdf.pdf`; code normalizes to `.pdf`.
+- **OTP selectors stale** — The 8-selector hunt is legacy; manual mode uses URL detection instead.
 
 ---
 
@@ -379,17 +209,11 @@ Default: APPROVED (only downgraded if a signal indicates a problem)
 
 | Feature | Python (`CLAIMS/`) | TypeScript (`upgrade_2/`) |
 |---|---|---|
-| Portals | NPHIES + IGEME + ICARE + CCHI + TPA | NPHIES only (per user request) |
-| Output | Modifies Excel in-place | Writes new CSV to `output/` |
-| Login | Manual (user logs in browser, script waits) | Auto-fill credentials + OTP prompt in terminal |
+| Portals | NPHIES + IGEME + ICARE + CCHI + TPA | NPHIES only |
+| Output | Modifies Excel in-place | Writes audited Excel to `output/` |
+| Login | Manual | Auto-fill + manual/browser OTP |
 | PDF Analysis | Not implemented | DeepSeek-V3 + OCR fallback |
-| Column Mapping | Hardcoded | Dynamic 2-pass detection (Arabic + English) |
-| Rate Limiting | `asyncio.sleep()` | Bottleneck library |
-| Type Safety | None | Zod runtime validation + TypeScript |
-| Decision Engine | Excel formulas | `_decide()` method combining 3 signals |
-
----
-
-## License
-
-Internal tool — not for public distribution.
+| AI Medical Audit | Not implemented | 5-dimension MOH review |
+| Session | Each run fresh | Persistent context + warm-session detection |
+| Column Mapping | Hardcoded | Dynamic 2-pass (Arabic + English) |
+| Type Safety | None | Zod + TypeScript strict mode |

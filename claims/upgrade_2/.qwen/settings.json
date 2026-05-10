@@ -1,0 +1,17 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(ls *)",
+      "Bash(test *)",
+      "Bash(npm run *)",
+      "Bash(npx *)",
+      "Bash(which *)",
+      "Bash(npm install)",
+      "Bash(lsof *)",
+      "Bash(sleep *)",
+      "Bash(curl *)",
+      "Bash(grep *)"
+    ]
+  },
+  "$version": 3
+}

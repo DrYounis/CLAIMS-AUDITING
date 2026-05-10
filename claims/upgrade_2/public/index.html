@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NPHIES Audit Dashboard</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<header>
+  <h1>🏥 NPHIES Claims Audit</h1>
+  <span id="status-dot" class="dot idle"></span>
+  <span id="status-text">Ready</span>
+</header>
+
+<main>
+  <!-- Left: Excel upload + claim list -->
+  <section id="panel-left">
+    <div id="drop-zone">
+      <div class="drop-icon">📊</div>
+      <p><strong>Drop Excel file here</strong></p>
+      <p class="hint">or click to browse (.xlsx)</p>
+      <input type="file" id="excel-input" accept=".xlsx" hidden>
+    </div>
+    <div id="excel-info" class="hidden">
+      <span id="excel-name"></span>
+      <div>
+        <button id="download-btn" class="btn-small" onclick="downloadFirstPdfs()" disabled>📥 Download First 3 PDFs</button>
+        <span id="excel-stats"></span>
+      </div>
+    </div>
+    <div id="guid-list"></div>
+  </section>
+
+  <!-- Right: details + audit -->
+  <section id="panel-right">
+    <div id="empty-state">
+      <p>👈 Drop an Excel file and select a claim</p>
+    </div>
+    <div id="detail-view" class="hidden">
+      <h2 id="detail-guid"></h2>
+
+      <div class="section">
+        <h3>📋 Claim Items</h3>
+        <div id="detail-items"></div>
+      </div>
+
+      <div class="section">
+        <h3>📄 Discharge Report</h3>
+        <p class="step-note">Step 1: Download PDF from NPHIES portal<br>Step 2: Convert to MD (automatic)</p>
+        <div id="pdf-status" class="step-badge pending">⚠️ PDF not yet downloaded from NPHIES portal</div>
+      </div>
+
+      <div class="section">
+        <h3>🤖 AI Audit</h3>
+        <button id="audit-btn" onclick="runAudit()">🔍 Run AI Audit</button>
+        <div id="audit-result"></div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <span id="run-info"></span>
+  <span>•</span>
+  <span>Audits saved to <code>output/output-1/audit-log.ndjson</code></span>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

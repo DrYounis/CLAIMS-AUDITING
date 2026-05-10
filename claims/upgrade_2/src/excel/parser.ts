@@ -43,16 +43,38 @@ export async function parseExcel(filePath: string): Promise<ParsedExcel> {
     return idx !== undefined ? idx + 1 : undefined;
   };
 
-  const getValue = (
-    values: Record<number, unknown>,
-    c: number | undefined,
-  ): string => {
-    if (c === undefined) return "";
-    const v = values[c];
-    if (v === null || v === undefined) return "";
-    if (v instanceof Date) return fmtDate(v);
-    return String(v).trim();
-  };
+function extractCellValue(v: unknown): string {
+  if (v === null || v === undefined) return "";
+
+  // RichText object (ExcelJS)
+  if (typeof v === "object" && "richText" in (v as any)) {
+    return (v as any).richText.map((r: any) => r.text || "").join("").trim();
+  }
+
+  // Formula result
+  if (typeof v === "object" && "result" in (v as any)) {
+    return extractCellValue((v as any).result);
+  }
+
+  // Hyperlink
+  if (typeof v === "object" && "text" in (v as any)) {
+    return String((v as any).text || "").trim();
+  }
+
+  // Date object
+  if (v instanceof Date) return fmtDate(v);
+
+  // Plain value
+  return String(v).trim();
+}
+
+function getValue(
+  values: Record<number, unknown>,
+  c: number | undefined,
+): string {
+  if (c === undefined) return "";
+  return extractCellValue(values[c]);
+}
 
   const rows: ClaimRow[] = [];
   const uniqueBundles = new Map<string, ClaimRow[]>();
@@ -68,6 +90,7 @@ export async function parseExcel(filePath: string): Promise<ParsedExcel> {
     const natId = getValue(values, col("NATIONALITY_ID"));
     if (!natId) return;
 
+    const guid = getValue(values, col("GUID"));
     const claimRow: ClaimRow = {
       rowNumber,
       bundleId: getValue(values, col("BUNDLE_ID")),
@@ -80,20 +103,18 @@ export async function parseExcel(filePath: string): Promise<ParsedExcel> {
       qtyApproved: getValue(values, col("QTY_APPROVED")),
       netApproved: getValue(values, col("NET_APPROVED")),
       icd10Code: getValue(values, col("ICD10")),
-      admissionDate:
-        getValue(values, col("ACTUAL_ADM_DATE")) ||
-        getValue(values, col("ADM_DATE")),
+      admissionDate: getValue(values, col("ADM_DATE")),
+      actualAdmDate: getValue(values, col("ACTUAL_ADM_DATE")),
       dischargeDate: getValue(values, col("DISCH_DATE")),
       reasonCode: getValue(values, col("REASON_CODE")),
       reasonDesc: getValue(values, col("REASON_DESC")),
       doctorRemark: getValue(values, col("DOCTOR_REMARK")),
-      guid: getValue(values, col("GUID")),
+      guid,
     };
 
     rows.push(claimRow);
 
-    const bundleKey =
-      claimRow.bundleId || `guid:${claimRow.guid}` || claimRow.nationalId;
+    const bundleKey = guid || claimRow.bundleId || `nat:${claimRow.nationalId}`;
     if (!uniqueBundles.has(bundleKey)) uniqueBundles.set(bundleKey, []);
     uniqueBundles.get(bundleKey)!.push(claimRow);
 

@@ -1,0 +1,6 @@
+2026/05/10-19:11:34.639 37514f Reusing MANIFEST /Users/lamajawad/Desktop/CLAM/Claim2/claims/upgrade_2/browser-session/Default/Local Storage/leveldb/MANIFEST-000001
+2026/05/10-19:11:34.650 37514f Recovering log #4
+2026/05/10-19:11:34.653 37514f Reusing old log /Users/lamajawad/Desktop/CLAM/Claim2/claims/upgrade_2/browser-session/Default/Local Storage/leveldb/000004.log 
+2026/05/10-19:18:19.028 375155 Level-0 table #8: started
+2026/05/10-19:18:19.038 375155 Level-0 table #8: 42820 bytes OK
+2026/05/10-19:18:19.042 375155 Delete type=0 #4

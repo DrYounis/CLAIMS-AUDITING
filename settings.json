@@ -1,0 +1,12 @@
+{
+  "modelProviders": {
+    "openai": [
+      {
+        "id": "deepseek-chat",
+        "name": "DeepSeek",
+        "envKey": "sk-cdd1a134eb91479cbf00ef46216a70ac",
+        "baseUrl": "https://deepseek.com"
+      }
+    ]
+  }
+}

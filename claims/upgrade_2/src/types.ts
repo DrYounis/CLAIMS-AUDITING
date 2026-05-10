@@ -14,6 +14,7 @@ export const NPHIESResultSchema = z.object({
   coverageEnd: z.string().nullable(),
   coverageActive: z.boolean().nullable(),
   attachmentsCount: z.number().default(0),
+  downloadedDocs: z.array(z.string()).default([]),
   rawStatus: z.string().nullable(),
   error: z.string().nullable().default(null),
 });
@@ -98,6 +99,7 @@ export interface ClaimRow {
   icd10Code: string;
   admissionDate: string;
   dischargeDate: string;
+  actualAdmDate: string;
   reasonCode: string;
   reasonDesc: string;
   doctorRemark: string;
@@ -121,4 +123,42 @@ export interface AuditStats {
   nphiesNotFound: number;
   nphiesError: number;
   durationMs: number;
+}
+
+// ── AI Reviewer types ──
+
+export interface AIReviewResult {
+  /** Medical file number extracted from the discharge report */
+  fileNumber: string | null;
+  /** Admission date from the report (DD-MM-YYYY) */
+  admissionDate: string | null;
+  /** Discharge date from the report (DD-MM-YYYY) */
+  dischargeDate: string | null;
+  /** Visa / border number extracted from the report */
+  visaNumber: string | null;
+  /** Length of stay in days (0 for ER/day case) */
+  losDays: number;
+  /** LOS category: ER, WARD, ICU, DAY_CASE */
+  losCategory: "ER" | "WARD" | "ICU" | "DAY_CASE" | "UNKNOWN";
+  /** Whether the LOS is medically justified */
+  losJustified: boolean | null;
+  /** Overall medical justification ruling */
+  justification: "VALID" | "PARTIALLY_VALID" | "INVALID";
+  /** Per-item justification breakdown */
+  items: AIReviewedItem[];
+  /** Discrepancies found between report and claim */
+  discrepancies: string[];
+  /** Auditor's reasoning and notes */
+  notes: string;
+  /** Raw AI response for debugging */
+  rawResponse: string;
+}
+
+export interface AIReviewedItem {
+  /** Item code or description from Excel */
+  itemCode: string;
+  /** Whether this item is medically justified based on the report */
+  justified: boolean;
+  /** Why / why not */
+  reason: string;
 }

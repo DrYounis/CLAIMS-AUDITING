@@ -1,0 +1,25 @@
+2026/05/11-00:13:45.648 386350 Reusing MANIFEST /Users/lamajawad/Desktop/CLAM/Claim2/claims/upgrade_2/browser-session/Default/shared_proto_db/MANIFEST-000001
+2026/05/11-00:13:45.649 386350 Recovering log #106
+2026/05/11-00:13:45.649 386350 Reusing old log /Users/lamajawad/Desktop/CLAM/Claim2/claims/upgrade_2/browser-session/Default/shared_proto_db/000106.log 
+2026/05/11-00:17:34.605 38634d Level-0 table #110: started
+2026/05/11-00:17:34.625 38634d Level-0 table #110: 4632323 bytes OK
+2026/05/11-00:17:34.631 38634d Delete type=0 #106
+2026/05/11-00:17:34.653 38634d Level-0 table #112: started
+2026/05/11-00:17:34.667 38634d Level-0 table #112: 4629642 bytes OK
+2026/05/11-00:17:34.669 38634d Delete type=0 #109
+2026/05/11-00:17:34.671 38634d Compacting 4@0 + 2@1 files
+2026/05/11-00:17:34.681 38634d Generated table #113@0: 3 keys, 255 bytes
+2026/05/11-00:17:34.682 38634d Generated table #114@0: 3 keys, 255 bytes
+2026/05/11-00:17:34.696 38634d Generated table #115@0: 1 keys, 4629642 bytes
+2026/05/11-00:17:34.698 38634d Generated table #116@0: 14 keys, 2875 bytes
+2026/05/11-00:17:34.698 38634d Compacted 4@0 + 2@1 files => 4633027 bytes
+2026/05/11-00:17:34.699 38634d compacted to: files[ 0 4 7 0 0 0 0 ]
+2026/05/11-00:17:34.700 38634d Delete type=2 #100
+2026/05/11-00:17:34.700 38634d Delete type=2 #110
+2026/05/11-00:17:34.700 38634d Delete type=2 #107
+2026/05/11-00:17:34.700 38634d Delete type=2 #112
+2026/05/11-00:17:34.700 38634d Delete type=2 #94
+2026/05/11-00:17:34.700 38634d Delete type=2 #95
+2026/05/11-00:17:43.312 386350 Level-0 table #118: started
+2026/05/11-00:17:43.338 386350 Level-0 table #118: 4629627 bytes OK
+2026/05/11-00:17:43.340 386350 Delete type=0 #111
