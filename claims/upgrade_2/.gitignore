@@ -6,3 +6,4 @@ logs/*.log
 downloads/
 *.tsbuildinfo
 data/*.xlsx
+browser-session/

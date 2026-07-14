@@ -10,6 +10,7 @@
 
 <header>
   <h1>🏥 NPHIES Claims Audit</h1>
+  <a href="/status.html" class="nav-link" style="color:#fff;text-decoration:none;font-size:13px;opacity:0.8;padding:4px 10px;border-radius:4px;" onmouseover="this.style.opacity='1';this.style.background='rgba(255,255,255,0.1)'" onmouseout="this.style.opacity='0.8';this.style.background='transparent'">📁 File Status</a>
   <span id="status-dot" class="dot idle"></span>
   <span id="status-text">Ready</span>
 </header>
@@ -27,8 +28,23 @@
       <span id="excel-name"></span>
       <div>
         <button id="download-btn" class="btn-small" onclick="downloadFirstPdfs()" disabled>📥 Download First 3 PDFs</button>
+        <button id="audit-all-btn" class="btn-small primary" onclick="startBatchAudit()" disabled>🔍 Audit All Downloaded</button>
         <span id="excel-stats"></span>
       </div>
+    </div>
+    <div id="batch-progress" class="hidden">
+      <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+      <span id="progress-text"></span>
+    </div>
+    <div id="dl-status-bar" class="dl-status-bar">
+      <span class="dl-stat"><span id="dl-total">—</span> GUIDs</span>
+      <span class="dl-sep">|</span>
+      <span class="dl-stat" id="dl-pdf-stat">📄 <span id="dl-pdf">—</span></span>
+      <span class="dl-sep">|</span>
+      <span class="dl-stat" id="dl-md-stat">📝 <span id="dl-md">—</span></span>
+      <span class="dl-sep">|</span>
+      <span class="dl-stat" id="dl-ready-stat">✅ <span id="dl-ready">—</span> ready</span>
+      <button class="dl-refresh" onclick="fetchDownloadStatus()" title="Refresh">🔄</button>
     </div>
     <div id="guid-list"></div>
   </section>

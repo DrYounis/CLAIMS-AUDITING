@@ -447,7 +447,6 @@ export class NPHIESValidator {
     const keywords = config.audit.medicalDocKeywords;
     const bundleDir = path.join(DOWNLOAD_DIR, bundleId);
     fs.mkdirSync(bundleDir, { recursive: true });
-    const downloaded: string[] = [];
 
     // Use CDP to set download path — browser handles downloads natively (fixes extension/name issues)
     try {
@@ -531,44 +530,56 @@ export class NPHIESValidator {
       await this.page.screenshot({ path: "debug-no-supporting-tab.png" });
     }
 
-    // Step C: Download PDFs — use waitForSelector for reliable detection
-    logger.info("[MEDICAL] Looking for .pdf elements...");
-    try {
+    // Step C: Download PDFs — paginate if needed (attachments spread across pages)
+    const pageCount = await this._detectPagination();
+    if (pageCount > 1) logger.info(`[MEDICAL] Pagination: ${pageCount} pages. Scanning all.`);
+    const allDownloaded: string[] = [];
+
+    for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
+      if (pageNum > 1) {
+        logger.info(`[MEDICAL] Navigating to page ${pageNum}/${pageCount}...`);
+        const moved = await this._goToNextPage();
+        if (!moved) { logger.warn(`[MEDICAL] Failed to navigate to page ${pageNum}, stopping.`); break; }
+        await delay(3000);
+      }
+
+      logger.info(`[MEDICAL] Scanning page ${pageNum} for document links...`);
       let pdfElements: any[] = [];
-      try {
-        // Actively wait for .pdf text to appear (better than polling loop)
-        await this.page!.waitForSelector('text=.pdf', { timeout: 20000 });
-        pdfElements = await this.page!.locator('text=.pdf').all();
-      } catch {
-        // timed out — no .pdf text found
-      }
-
-      if (pdfElements.length === 0) {
-        logger.info("[MEDICAL] No '.pdf' text found on page.");
-        // Dump page HTML for debugging
+      // Try multiple locators: ".pdf" text, then "View" links in attachment rows
+      const locators = [
+        { name: 'text=.pdf',        selector: 'text=.pdf' },
+        { name: 'View links',       selector: 'section.clickable:has-text("View")' },
+        { name: 'clickable View',   selector: '.clickable:has-text("View")' },
+        { name: 'mat-tooltip View', selector: '.mat-mdc-tooltip-trigger:has-text("View (")' },
+      ];
+      for (const loc of locators) {
         try {
-          const html = await this.page!.content();
-          fs.writeFileSync(path.join(bundleDir, "debug-page.html"), html);
-          logger.info(`[MEDICAL] Page HTML saved to ${bundleDir}/debug-page.html`);
-        } catch {}
-        return downloaded;
+          await this.page!.waitForSelector(loc.selector, { timeout: 8000 });
+          pdfElements = await this.page!.locator(loc.selector).all();
+          if (pdfElements.length > 0) {
+            logger.info(`[MEDICAL] Page ${pageNum}: found ${pdfElements.length} element(s) via "${loc.name}"`);
+            break;
+          }
+        } catch { /* try next locator */ }
       }
 
-      logger.info(`[MEDICAL] Found ${pdfElements.length} element(s) containing '.pdf' text`);
+      if (pdfElements.length > 0) {
+        logger.info(`[MEDICAL] Page ${pageNum}: found ${pdfElements.length} element(s)`);
+      }
 
       for (let i = 0; i < pdfElements.length; i++) {
         try {
           const el = pdfElements[i];
           const elText = await el.textContent();
-          const visibleName = (elText?.trim() ?? `medical_${downloaded.length + 1}.pdf`).replace(/[\/:*?"<>|]/g, "_");
-          logger.info(`[MEDICAL] Element ${i + 1}/${pdfElements.length}: "${visibleName.slice(0, 120)}"`);
+          const visibleName = (elText?.trim() ?? `medical_${allDownloaded.length + 1}.pdf`).replace(/[\/:*?"<>|]/g, "_");
+          logger.info(`[MEDICAL] Page ${pageNum} #${i + 1}: "${visibleName.slice(0, 120)}"`);
 
-          // Intercept the download request to capture Binary URL
+          // Intercept the download request to capture Binary/attachment URL
           let downloadUrl = "";
           const requestPromise = new Promise<string>((resolve) => {
             const onRequest = (request: any) => {
               const url = request.url();
-              if (url.includes("Binary") || url.includes("attachment") || url.includes(".pdf")) {
+              if (url.includes("Binary") || url.includes("attachment") || url.includes(".pdf") || url.includes("Document") || url.includes("download")) {
                 downloadUrl = url;
                 resolve(url);
               }
@@ -584,13 +595,10 @@ export class NPHIESValidator {
           downloadUrl = await requestPromise;
 
           if (downloadUrl) {
-            logger.info(`[MEDICAL] Caught download URL: ${downloadUrl.slice(0, 120)}...`);
-            
-            // Download via browser's fetch (uses page's cookies/session)
+            logger.info(`[MEDICAL] Page ${pageNum}: caught download URL: ${downloadUrl.slice(0, 120)}...`);
             const pdfData = await this.page!.evaluate(async (url) => {
               const res = await fetch(url, { credentials: "include" });
               const blob = await res.blob();
-              // Convert blob to base64 for transfer
               return new Promise<string>((resolve) => {
                 const reader = new FileReader();
                 reader.onloadend = () => resolve(reader.result as string);
@@ -598,51 +606,124 @@ export class NPHIESValidator {
               });
             }, downloadUrl);
 
-            // Decode base64 and save
             const base64Data = pdfData.split(",")[1];
             const buffer = Buffer.from(base64Data, "base64");
             const destPath = path.join(bundleDir, visibleName.endsWith(".pdf") ? visibleName : `${visibleName}.pdf`);
             fs.writeFileSync(destPath, buffer);
-            downloaded.push(destPath);
-            logger.info(`[MEDICAL] ✅ Downloaded: ${path.basename(destPath)} (${buffer.length} bytes)`);
+            allDownloaded.push(destPath);
+            logger.info(`[MEDICAL] ✅ Downloaded (page ${pageNum}): ${path.basename(destPath)} (${buffer.length} bytes)`);
           } else {
-            // Fallback: try Playwright download event
-            logger.info("[MEDICAL] No Binary URL caught, trying download event...");
+            logger.info(`[MEDICAL] Page ${pageNum}: no Binary URL, trying download event...`);
             try {
               const [download] = await Promise.all([
                 this.page!.waitForEvent("download", { timeout: 10000 }),
                 el.click(),
               ]);
-              
               let name = visibleName;
               if (!name.endsWith(".pdf")) name += ".pdf";
               const destPath = path.join(bundleDir, name);
               await download.saveAs(destPath);
-              
               if (fs.existsSync(destPath) && fs.statSync(destPath).size > 0) {
-                downloaded.push(destPath);
-                logger.info(`[MEDICAL] ✅ Downloaded (fallback): ${name} (${fs.statSync(destPath).size} bytes)`);
+                allDownloaded.push(destPath);
+                logger.info(`[MEDICAL] ✅ Downloaded (page ${pageNum}, fallback): ${name} (${fs.statSync(destPath).size} bytes)`);
               }
             } catch {
-              logger.warn(`[MEDICAL] Both methods failed for element ${i + 1}`);
+              logger.warn(`[MEDICAL] Page ${pageNum} #${i + 1}: both methods failed`);
             }
           }
         } catch {
-          logger.warn(`[MEDICAL] Element ${i + 1} failed, skipping...`);
+          logger.warn(`[MEDICAL] Page ${pageNum} #${i + 1} failed, skipping...`);
         }
       }
-
-      if (downloaded.length === 0) {
-        logger.info("[MEDICAL] No PDFs downloaded.");
-      } else {
-        logger.info(`[MEDICAL] ✅ Downloaded ${downloaded.length} PDF(s) total.`);
-      }
-
-    } catch (e) {
-      logger.warn(`[MEDICAL] Attachment scan error: ${e}`);
     }
 
-    return downloaded;
+    if (allDownloaded.length === 0) {
+      logger.info("[MEDICAL] No documents downloaded across all pages.");
+      // Dump last page HTML for debugging
+      try {
+        const html = await this.page!.content();
+        fs.writeFileSync(path.join(bundleDir, "debug-page.html"), html);
+        logger.info(`[MEDICAL] Page HTML saved to ${bundleDir}/debug-page.html`);
+      } catch {}
+    } else {
+      logger.info(`[MEDICAL] ✅ Downloaded ${allDownloaded.length} PDF(s) total across ${pageCount} page(s).`);
+    }
+
+    return allDownloaded;
+  }
+
+  /** Parse paginator: Angular Material OR custom NPHIES "app-list-paginator" → returns page count */
+  private async _detectPagination(): Promise<number> {
+    if (!this.page) return 1;
+    // Try standard Angular Material paginator first, then custom NPHIES paginator
+    const rangeSels = [
+      ".mat-mdc-paginator-range-label",
+      ".mat-paginator-range-label",
+      ".list-view-paginator-results-count",   // NPHIES custom paginator
+      ".paginator .list-view-paginator-results-count",
+      "app-list-paginator .list-view-paginator-results-count",
+    ];
+    for (const sel of rangeSels) {
+      try {
+        const text = await this.page.textContent(sel);
+        if (text && /\d/.test(text)) {
+          const m = text.match(/of\s+(\d+)/i);
+          if (m) {
+            const total = parseInt(m[1], 10);
+            if (total === 0) { logger.info(`[PAGINATION] 0 total items — no pages`); return 1; }
+            const perPageMatch = text.match(/(\d+)\s*[-–]\s*(\d+)\s+of/i);
+            const perPage = perPageMatch ? parseInt(perPageMatch[2], 10) - parseInt(perPageMatch[1], 10) + 1 : 10;
+            const pages = Math.ceil(total / perPage);
+            logger.info(`[PAGINATION] ${total} items, ~${perPage}/page → ${pages} pages (via ${sel})`);
+            return pages;
+          }
+          // Fallback: just "1 - N" format (the visible range on current page)
+          const rangeMatch = text.match(/(\d+)\s*[-–]\s*(\d+)/);
+          if (rangeMatch && parseInt(rangeMatch[2]) >= parseInt(rangeMatch[1])) {
+            const lastOnPage = parseInt(rangeMatch[2]);
+            // If showing items 1-N where N > 0, check if there's a next page button
+            const nextBtn = await this.page.$(".list-view-paginator-action.action-next:not([disabled]), button[title='Next Page']:not([disabled])");
+            if (nextBtn) {
+              logger.info(`[PAGINATION] Found next-page button with range "${text.trim()}" — at least 2 pages`);
+              return 2; // safe minimum
+            }
+            logger.info(`[PAGINATION] Range "${text.trim()}" but no next button — assuming 1 page`);
+          }
+        }
+      } catch { /* try next selector */ }
+    }
+    // Last resort: check if a "next page" button exists at all
+    try {
+      const nextBtn = await this.page.$(".list-view-paginator-action.action-next:not([disabled]), button[title='Next Page']:not([disabled])");
+      if (nextBtn) {
+        logger.info("[PAGINATION] Next-page button visible — assuming at least 2 pages");
+        return 2;
+      }
+    } catch {}
+    return 1;
+  }
+
+  /** Click paginator "next page" button — handles both Angular Material and NPHIES custom */
+  private async _goToNextPage(): Promise<boolean> {
+    if (!this.page) return false;
+    const nextSels = [
+      // NPHIES custom paginator
+      ".list-view-paginator-action.action-next:not([disabled])",
+      "button[title='Next Page']:not([disabled])",
+      // Angular Material 15+
+      ".mat-mdc-paginator-navigation-next button:not([disabled])",
+      ".mat-mdc-paginator-navigation-next:not(.mat-mdc-paginator-disabled)",
+      // Angular Material legacy
+      "button[aria-label='Next page']:not([disabled])",
+      ".mat-paginator-navigation-next:not(.mat-paginator-disabled)",
+    ];
+    for (const sel of nextSels) {
+      try {
+        const btn = await this.page.$(sel);
+        if (btn) { await btn.click(); await delay(2000); return true; }
+      } catch {}
+    }
+    return false;
   }
 
   private async _doSearch(guid: string): Promise<NPHIESResult> {

@@ -15,6 +15,7 @@
  */
 
 import fs from "fs";
+import path from "path";
 import { config } from "./config";
 import { logger } from "./logger";
 import type { AIReviewResult, ClaimRow } from "./types";
@@ -112,49 +113,61 @@ export async function reviewDischargeReport(
   mdPath: string,
   claimRows: ClaimRow[],
 ): Promise<AIReviewResult> {
+  // Extract GUID from path (downloads/{guid}/{guid}.md or similar)
+  const guid = path.basename(mdPath, ".md") || "unknown";
+  const prefix = `[AI:${guid.slice(-12)}]`;
+
   // ── Step 1: Read MD file ──
   logger.info("========================================");
-  logger.info("  AI AUDIT — MOH Medical Review");
+  logger.info(`  AI AUDIT — MOH Medical Review — ${guid}`);
   logger.info("========================================");
 
-  logger.info(`[AI] Step 1/6: Reading MD file: ${mdPath}`);
+  logger.info(`${prefix} Step 1/6: Reading MD file: ${mdPath}`);
   if (!fs.existsSync(mdPath)) {
-    logger.error(`[AI] ❌ MD file not found: ${mdPath}`);
+    logger.error(`${prefix} ❌ MD file not found: ${mdPath}`);
     throw new Error(`MD file not found: ${mdPath}`);
   }
   const reportText = fs.readFileSync(mdPath, "utf-8");
-  logger.info(`[AI] ✅ MD loaded — ${reportText.length} chars`);
+  logger.info(`${prefix} ✅ MD loaded — ${reportText.length} chars`);
 
   if (reportText.trim().length < 100) {
-    logger.warn(`[AI] ⚠️ MD file is very short (${reportText.length} chars) — may not contain a full report`);
+    logger.warn(`${prefix} ⚠️ MD file is very short (${reportText.length} chars) — may not contain a full report`);
   }
 
   // ── Step 2: Build charged items ──
-  logger.info(`[AI] Step 2/6: Charged items — ${claimRows.length} row(s)`);
+  logger.info(`${prefix} Step 2/6: Charged items — ${claimRows.length} row(s)`);
   for (const row of claimRows) {
-    logger.info(`[AI]   ${row.itemDescription || "(no desc)"} | ICD-10: ${row.icd10Code} | Qty: ${row.qtyApproved}`);
+    logger.info(`${prefix}   ${row.itemDescription || "(no desc)"} | ICD-10: ${row.icd10Code} | Qty: ${row.qtyApproved}`);
   }
   const chargedItemsText = buildChargedItemsText(claimRows);
 
   // ── Step 3: Build prompt ──
-  logger.info(`[AI] Step 3/6: Building audit prompt...`);
+  logger.info(`${prefix} Step 3/6: Building audit prompt...`);
   const userPrompt = REVIEW_PROMPT.replace("{reportText}", reportText).replace(
     "{chargedItems}",
     chargedItemsText,
   );
-  logger.info(`[AI] ✅ Prompt — ${userPrompt.length} chars`);
+  logger.info(`${prefix} ✅ Prompt — ${userPrompt.length} chars`);
+
+  // Warn if truncation occurs
+  const maxChars = config.deepseek.maxContextTokens * 3;
+  const truncatedPrompt = userPrompt.length > maxChars
+    ? userPrompt.slice(0, maxChars)
+    : userPrompt;
+
+  if (userPrompt.length > maxChars) {
+    logger.warn(`${prefix} ⚠️ Prompt truncated from ${userPrompt.length} to ${maxChars} chars`);
+  }
 
   // ── Step 4: API key check ──
   if (!config.deepseek.apiKey) {
-    logger.warn("[AI] ⚠️ No DeepSeek API key — skipping AI review");
-    return buildEmptyResult(claimRows, "No API key");
+    logger.warn(`${prefix} ⚠️ No DeepSeek API key — skipping AI review`);
+    return buildEmptyResult(claimRows, "No API key", guid);
   }
 
   // ── Step 5: Call DeepSeek ──
-  logger.info(`[AI] Step 4/6: Calling DeepSeek (${config.deepseek.model})...`);
-  const truncatedPrompt = userPrompt.length > config.deepseek.maxContextTokens * 3
-    ? userPrompt.slice(0, config.deepseek.maxContextTokens * 3)
-    : userPrompt;
+  logger.info(`${prefix} Step 4/6: Calling DeepSeek (${config.deepseek.model})...`);
+  const apiStart = Date.now();
 
   try {
     const response = await fetch("https://api.deepseek.com/v1/chat/completions", {
@@ -175,23 +188,38 @@ export async function reviewDischargeReport(
       }),
     });
 
+    const apiMs = Date.now() - apiStart;
+
     if (!response.ok) {
       const errBody = await response.text();
-      logger.error(`[AI] ❌ API error ${response.status}: ${errBody.slice(0, 200)}`);
+      logger.error(`${prefix} ❌ API error ${response.status} after ${apiMs}ms: ${errBody.slice(0, 200)}`);
       throw new Error(`DeepSeek API error ${response.status}`);
     }
 
     const json = await response.json();
     const content = json.choices?.[0]?.message?.content ?? "{}";
-    logger.info(`[AI] ✅ API response — ${content.length} chars`);
+    const usage = json.usage;
+    const tokensIn = usage?.prompt_tokens ?? "?";
+    const tokensOut = usage?.completion_tokens ?? "?";
+    const tokensTotal = usage?.total_tokens ?? "?";
+
+    logger.info(`${prefix} ✅ API response — ${content.length} chars | ${apiMs}ms | tokens: ${tokensIn}+${tokensOut}=${tokensTotal}`);
 
     let analysis: any;
     try {
       analysis = JSON.parse(content);
-      logger.info("[AI] ✅ JSON parsed");
+      logger.info(`${prefix} ✅ JSON parsed`);
     } catch {
-      logger.error(`[AI] ❌ Bad JSON: ${content.slice(0, 300)}`);
+      logger.error(`${prefix} ❌ Bad JSON (${content.length} chars): ${content.slice(0, 300)}`);
       throw new Error("Invalid JSON from DeepSeek");
+    }
+
+    // Warn if AI returned unexpected structure
+    if (!Array.isArray(analysis.items)) {
+      logger.warn(`${prefix} ⚠️ AI returned non-array items (${typeof analysis.items}), defaulting to []`);
+    }
+    if (!Array.isArray(analysis.discrepancies)) {
+      logger.warn(`${prefix} ⚠️ AI returned non-array discrepancies (${typeof analysis.discrepancies}), defaulting to []`);
     }
 
     // ── Step 6: Build result ──
@@ -217,39 +245,41 @@ export async function reviewDischargeReport(
     };
 
     // ── Log results ──
-    logger.info(`[AI] Step 6/6: Audit Results:`);
-    logger.info(`[AI] ┌─ EXTRACTION`);
-    logger.info(`[AI] │ File #:  ${result.fileNumber ?? "❌ MISSING"}`);
-    logger.info(`[AI] │ Admit:   ${result.admissionDate ?? "❌ MISSING"}`);
-    logger.info(`[AI] │ Disch:   ${result.dischargeDate ?? "❌ MISSING"}`);
-    logger.info(`[AI] │ Visa:    ${result.visaNumber ?? "❌ MISSING"}`);
-    logger.info(`[AI] ├─ LOS`);
-    logger.info(`[AI] │ Category: ${result.losCategory} | Days: ${result.losDays} | Justified: ${result.losJustified ?? "N/A"}`);
-    logger.info(`[AI] ├─ MEDICAL`);
-    logger.info(`[AI] │ Ruling: ${result.justification}`);
+    logger.info(`${prefix} Step 6/6: Audit Results:`);
+    logger.info(`${prefix} ┌─ EXTRACTION`);
+    logger.info(`${prefix} │ File #:  ${result.fileNumber ?? "❌ MISSING"}`);
+    logger.info(`${prefix} │ Admit:   ${result.admissionDate ?? "❌ MISSING"}`);
+    logger.info(`${prefix} │ Disch:   ${result.dischargeDate ?? "❌ MISSING"}`);
+    logger.info(`${prefix} │ Visa:    ${result.visaNumber ?? "❌ MISSING"}`);
+    logger.info(`${prefix} ├─ LOS`);
+    logger.info(`${prefix} │ Category: ${result.losCategory} | Days: ${result.losDays} | Justified: ${result.losJustified ?? "N/A"}`);
+    logger.info(`${prefix} ├─ MEDICAL`);
+    logger.info(`${prefix} │ Ruling: ${result.justification}`);
     const ok = result.items.filter(i => i.justified).length;
     const bad = result.items.filter(i => !i.justified).length;
-    logger.info(`[AI] │ Items:  ${ok} ✅ justified, ${bad} ❌ rejected`);
+    logger.info(`${prefix} │ Items:  ${ok} ✅ justified, ${bad} ❌ rejected`);
     for (const item of result.items) {
-      logger.info(`[AI] │   ${item.justified ? "✅" : "❌"} ${item.itemCode}: ${item.reason}`);
+      logger.info(`${prefix} │   ${item.justified ? "✅" : "❌"} ${item.itemCode}: ${item.reason}`);
     }
     if (result.discrepancies.length > 0) {
-      logger.info(`[AI] ├─ DISCREPANCIES (${result.discrepancies.length})`);
+      logger.info(`${prefix} ├─ DISCREPANCIES (${result.discrepancies.length})`);
       for (const d of result.discrepancies) {
-        logger.info(`[AI] │   ⚠️ ${d}`);
+        logger.info(`${prefix} │   ⚠️ ${d}`);
       }
     }
-    logger.info(`[AI] └─ NOTES: ${result.notes}`);
+    logger.info(`${prefix} └─ NOTES: ${result.notes}`);
     logger.info("========================================\n");
 
     return result;
   } catch (e) {
-    logger.error(`[AI] ❌ Review failed: ${e}`);
-    return buildEmptyResult(claimRows, `Error: ${String(e).slice(0, 200)}`);
+    logger.error(`${prefix} ❌ Review failed: ${e}`);
+    return buildEmptyResult(claimRows, `Error: ${String(e).slice(0, 200)}`, guid);
   }
 }
 
-function buildEmptyResult(claimRows: ClaimRow[], reason: string): AIReviewResult {
+function buildEmptyResult(claimRows: ClaimRow[], reason: string, guid?: string): AIReviewResult {
+  const prefix = guid ? `[AI:${guid.slice(-12)}]` : "[AI]";
+  logger.warn(`${prefix} ⚠️ Returning empty result — reason: ${reason}`);
   return {
     fileNumber: null,
     admissionDate: null,

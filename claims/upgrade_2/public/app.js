@@ -3,6 +3,7 @@ let guids = [];
 let auditedGuids = new Set();
 let selectedGuid = null;
 let selectedData = null;
+let downloadStatus = {}; // { guid: { hasPdf, hasMd } }
 
 // ── DOM refs ──
 const $statusDot = document.getElementById("status-dot");
@@ -22,11 +23,19 @@ const $auditBtn = document.getElementById("audit-btn");
 const $auditResult = document.getElementById("audit-result");
 const $runInfo = document.getElementById("run-info");
 const $downloadBtn = document.getElementById("download-btn");
+const $auditAllBtn = document.getElementById("audit-all-btn");
+const $batchProgress = document.getElementById("batch-progress");
+const $progressFill = document.getElementById("progress-fill");
+const $progressText = document.getElementById("progress-text");
+
+let batchAuditRunning = false;
 
 // ── Init ──
 fetchStatus();
+fetchDownloadStatus();
 // Poll status every 30s
 setInterval(fetchStatus, 30000);
+setInterval(fetchDownloadStatus, 30000);
 
 // ── Drag & Drop ──
 $dropZone.addEventListener("click", () => $excelInput.click());
@@ -59,6 +68,35 @@ async function fetchStatus() {
   } catch {}
 }
 
+// ── Fetch download status (PDF/MD per GUID) ──
+async function fetchDownloadStatus() {
+  try {
+    const res = await fetch("/api/downloads-status");
+    const data = await res.json();
+    const map = {};
+    for (const g of data.guids) {
+      map[g.guid] = { hasPdf: g.hasPdf, hasMd: g.hasMd };
+    }
+    downloadStatus = map;
+
+    // Update status bar
+    const s = data.summary;
+    document.getElementById("dl-total").textContent = s.total;
+    document.getElementById("dl-pdf").textContent = `${s.pdfsReady}/${s.total}`;
+    document.getElementById("dl-md").textContent = `${s.mdsReady}/${s.total}`;
+    document.getElementById("dl-ready").textContent = `${s.bothReady}/${s.total}`;
+
+    // Color code
+    const readyClass = s.bothReady === s.total && s.total > 0 ? "color:#2e7d32;" : "color:#e65100;";
+    document.getElementById("dl-ready-stat").style = readyClass;
+
+    // Re-render GUID list to update file indicators
+    renderGuidList();
+  } catch {
+    // Downloads dir may not exist yet — silently ignore
+  }
+}
+
 // ── Upload Excel ──
 async function uploadExcel(file) {
   $statusDot.className = "dot busy";
@@ -86,6 +124,8 @@ async function uploadExcel(file) {
     $statusDot.className = "dot ok";
     $statusText.textContent = `Loaded ${guids.length} claims`;
     $downloadBtn.disabled = false;
+    $auditAllBtn.disabled = false;
+    fetchDownloadStatus();
   } catch (e) {
     $statusDot.className = "dot err";
     $statusText.textContent = "Upload failed";
@@ -97,13 +137,20 @@ function renderGuidList() {
   $guidList.innerHTML = guids.map(g => {
     const isAudited = auditedGuids.has(g.guid);
     const isSelected = selectedGuid === g.guid;
+    const ds = downloadStatus[g.guid];
+    const pdfOk = ds && ds.hasPdf;
+    const mdOk = ds && ds.hasMd;
     return `
       <div class="guid-row ${isSelected ? 'selected' : ''}" onclick="selectGuid('${g.guid}')">
         <div>
           <div class="guid-short">${g.guid.slice(-16)}</div>
           <div class="icd10">ICD-10: ${g.icd10} | ${g.items.length} items</div>
         </div>
-        <span class="badge ${isAudited ? 'badge-audited' : 'badge-pending'}">${isAudited ? '✅' : '⏳'}</span>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <span class="fi-pdf ${pdfOk ? 'fi-ok' : 'fi-no'}" title="${pdfOk ? 'PDF downloaded' : 'PDF not downloaded'}">📄${pdfOk ? '✅' : '❌'}</span>
+          <span class="fi-md ${mdOk ? 'fi-ok' : 'fi-no'}" title="${mdOk ? 'MD converted' : 'MD not converted'}">📝${mdOk ? '✅' : '❌'}</span>
+          <span class="badge ${isAudited ? 'badge-audited' : 'badge-pending'}">${isAudited ? '✅' : '⏳'}</span>
+        </div>
       </div>
     `;
   }).join("");
@@ -140,9 +187,21 @@ function selectGuid(guid) {
     </table>
   `;
 
-  // PDF step - show as placeholder
-  $pdfStatus.className = "step-badge pending";
-  $pdfStatus.textContent = "⚠️ PDF not yet downloaded from NPHIES portal";
+  // PDF step - show actual status
+  const ds = downloadStatus[guid];
+  if (ds && ds.hasPdf && ds.hasMd) {
+    $pdfStatus.className = "step-badge ok";
+    $pdfStatus.textContent = "✅ PDF downloaded + MD converted — ready for audit";
+  } else if (ds && ds.hasPdf) {
+    $pdfStatus.className = "step-badge pending";
+    $pdfStatus.textContent = "📄 PDF downloaded — MD not yet converted";
+  } else if (ds && ds.hasMd) {
+    $pdfStatus.className = "step-badge pending";
+    $pdfStatus.textContent = "📝 MD exists — PDF not found in downloads/";
+  } else {
+    $pdfStatus.className = "step-badge pending";
+    $pdfStatus.textContent = "⚠️ PDF not yet downloaded from NPHIES portal";
+  }
 
   // Enable audit button
   $auditBtn.disabled = false;
@@ -334,4 +393,82 @@ async function pollDownloadStatus() {
     }
   };
   setTimeout(check, 3000);
+}
+
+// ── Batch AI Audit All ──
+function startBatchAudit() {
+  if (guids.length === 0 || batchAuditRunning) return;
+  batchAuditRunning = true;
+
+  $auditAllBtn.disabled = true;
+  $auditAllBtn.textContent = "⏳ Auditing...";
+  $batchProgress.classList.remove("hidden");
+  $progressFill.style.width = "0%";
+  $progressText.textContent = "Connecting...";
+
+  // Open SSE stream
+  const evtSource = new EventSource("/api/audit-all/stream");
+
+  evtSource.addEventListener("start", (e) => {
+    const data = JSON.parse(e.data);
+    $progressText.textContent = `0 / ${data.total} claims`;
+  });
+
+  evtSource.addEventListener("progress", (e) => {
+    const data = JSON.parse(e.data);
+    const pct = data.total > 0 ? Math.round((data.done / data.total) * 100) : 0;
+    $progressFill.style.width = pct + "%";
+    $progressText.textContent = `${data.done} / ${data.total} — ${data.guid?.slice(-12) || ""} ${data.status === "ok" ? data.justification : "❌"}`;
+    $statusDot.className = "dot busy";
+    $statusText.textContent = `Auditing: ${data.done}/${data.total}`;
+
+    if (data.status === "ok") {
+      auditedGuids.add(data.guid);
+      renderGuidList();
+    }
+  });
+
+  evtSource.addEventListener("complete", (e) => {
+    const data = JSON.parse(e.data);
+    evtSource.close();
+    batchAuditRunning = false;
+    $progressFill.style.width = "100%";
+    $progressText.textContent = `✅ Done — ${data.total} claims audited`;
+    $auditAllBtn.textContent = "🔍 Audit All Downloaded";
+    $auditAllBtn.disabled = false;
+    $statusDot.className = "dot ok";
+    $statusText.textContent = `Batch complete: ${data.total} claims`;
+    fetchStatus();
+  });
+
+  evtSource.addEventListener("error", (e) => {
+    try {
+      const data = JSON.parse(e.data);
+      $progressText.textContent = "❌ " + (data.error || "Error");
+    } catch {}
+    evtSource.close();
+    batchAuditRunning = false;
+    $auditAllBtn.textContent = "🔍 Retry Audit All";
+    $auditAllBtn.disabled = false;
+    $statusDot.className = "dot err";
+    $statusText.textContent = "Batch audit error";
+  });
+
+  evtSource.onerror = () => {
+    if (batchAuditRunning) {
+      evtSource.close();
+      batchAuditRunning = false;
+      $auditAllBtn.textContent = "🔍 Retry Audit All";
+      $auditAllBtn.disabled = false;
+      $statusDot.className = "dot err";
+      $statusText.textContent = "SSE connection lost";
+    }
+  };
+
+  // Trigger the batch audit
+  fetch("/api/audit-all", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ guids }),
+  }).catch(() => {});
 }

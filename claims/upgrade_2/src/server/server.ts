@@ -18,6 +18,9 @@ const upload = multer({ dest: path.join(process.cwd(), "uploads") });
 app.use(express.json());
 app.use(express.static(path.join(process.cwd(), "public")));
 
+// Alias /status → /status.html
+app.get("/status", (_req, res) => res.redirect("/status.html"));
+
 // ── POST /api/excel — parse uploaded Excel ──
 app.post("/api/excel", upload.single("excel"), async (req, res) => {
   try {
@@ -81,7 +84,7 @@ app.post("/api/audit", async (req, res) => {
         if (pdfs.length > 0) {
           const pdfPath = path.join(downloadsDir, pdfs[0]);
           const mdText = await extractPdfText(pdfPath);
-          mdFilePath = path.join(downloadsDir, "discharge-report.md");
+          mdFilePath = path.join(downloadsDir, `${guid}.md`);
           fs.writeFileSync(mdFilePath, mdText, "utf-8");
         }
       }
@@ -92,7 +95,7 @@ app.post("/api/audit", async (req, res) => {
           if (pdfs.length > 0) {
             const pdfPath = path.join(inputDir, pdfs[0]);
             const mdText = await extractPdfText(pdfPath);
-            mdFilePath = path.join(inputDir, `${guid}-discharge.md`);
+            mdFilePath = path.join(inputDir, `${guid}.md`);
             fs.writeFileSync(mdFilePath, mdText, "utf-8");
           }
         }
@@ -153,6 +156,125 @@ app.post("/api/download-pdfs", async (req, res) => {
   }
 });
 
+// ── SSE clients tracker ──
+const sseClients = new Set<import("http").ServerResponse>();
+
+function sseBroadcast(event: string, data: any) {
+  const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const client of sseClients) {
+    client.write(msg);
+  }
+}
+
+// ── GET /api/audit-all/stream — SSE progress ──
+app.get("/api/audit-all/stream", (req, res) => {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  });
+  res.write(":connected\n\n");
+  sseClients.add(res);
+  req.on("close", () => sseClients.delete(res));
+});
+
+// ── POST /api/audit-all — batch audit all GUIDs with PDFs ──
+app.post("/api/audit-all", async (req, res) => {
+  try {
+    const { guids: guidsData } = req.body;
+    if (!guidsData || !Array.isArray(guidsData)) {
+      res.status(400).json({ error: "Missing guids array" });
+      return;
+    }
+
+    res.json({ started: true, message: "Batch audit started" });
+
+    const downloadsDir = path.join(process.cwd(), "downloads");
+    let total = 0;
+    let done = 0;
+    const runId = `batch-${new Date().toISOString().replace(/:/g, "-").slice(0, 19)}`;
+
+    for (const g of guidsData) {
+      const guid = g.guid;
+      const dir = path.join(downloadsDir, guid);
+      if (!fs.existsSync(dir)) continue;
+
+      const pdfs = fs.readdirSync(dir).filter(f => f.endsWith(".pdf"));
+      if (pdfs.length === 0) continue;
+
+      total++;
+    }
+
+    sseBroadcast("start", { total, runId });
+
+    for (const g of guidsData) {
+      const guid = g.guid;
+      const dir = path.join(downloadsDir, guid);
+      if (!fs.existsSync(dir)) continue;
+
+      const pdfs = fs.readdirSync(dir).filter(f => f.endsWith(".pdf"));
+      if (pdfs.length === 0) continue;
+
+      const icd10 = g.icd10 || "";
+      const items = g.items || [];
+      const claimRows = items.map((item: any, i: number) => ({
+        rowNumber: i + 2, bundleId: guid, nationalId: "", provider: "",
+        serviceCategory: "MOH", itemCode: item.itemCode, itemDescription: item.itemDescription,
+        qtyClaimed: item.qtyApproved ?? "1", qtyApproved: item.qtyApproved ?? "1",
+        netApproved: item.netApproved ?? "0", icd10Code: icd10,
+        admissionDate: g.admissionDate || "", dischargeDate: g.dischargeDate || "",
+        actualAdmDate: "", reasonCode: "", reasonDesc: "", doctorRemark: "", guid,
+      }));
+
+      // Extract PDF to MD
+      const pdfPath = path.join(dir, pdfs[0]);
+      let mdPath = path.join(dir, `${guid}.md`);
+      try {
+        const mdText = await extractPdfText(pdfPath);
+        fs.writeFileSync(mdPath, mdText, "utf-8");
+      } catch (e) {
+        logger.error(`[SERVER] PDF extract failed for ${guid}: ${e}`);
+        done++;
+        sseBroadcast("progress", { guid, status: "error", error: String(e), done, total, runId });
+        continue;
+      }
+
+      // Run AI audit
+      try {
+        const result = await reviewDischargeReport(mdPath, claimRows);
+        const excelData = {
+          admissionDate: g.admissionDate || null,
+          dischargeDate: g.dischargeDate || null,
+          icd10,
+          items: items.map((item: any) => ({ itemCode: item.itemCode, itemDescription: item.itemDescription })),
+        };
+        appendAuditResult(result, runId, guid, excelData, OUTPUT_DIR);
+        done++;
+        logger.info(`[SERVER] Batch audit ${done}/${total}: ${guid} → ${result.justification}`);
+        sseBroadcast("progress", {
+          guid, status: "ok", justification: result.justification,
+          done, total, runId,
+          fileNumber: result.fileNumber,
+          justifiedCount: result.items.filter(i => i.justified).length,
+          itemCount: result.items.length,
+        });
+      } catch (e) {
+        done++;
+        logger.error(`[SERVER] Audit failed for ${guid}: ${e}`);
+        sseBroadcast("progress", { guid, status: "error", error: String(e), done, total, runId });
+      }
+    }
+
+    generateMasterHtml(OUTPUT_DIR, runId);
+    sseBroadcast("complete", { total: done, runId });
+    logger.info(`[SERVER] Batch audit complete: ${done} claims`);
+  } catch (e) {
+    logger.error(`[SERVER] Batch audit error: ${e}`);
+    sseBroadcast("error", { error: String(e) });
+  }
+});
+
 // ── GET /api/status ──
 app.get("/api/status", (_req, res) => {
   try {
@@ -171,6 +293,61 @@ app.get("/api/status", (_req, res) => {
     res.json({ total: entries.length, byStatus, auditedGuids, last5 });
   } catch (e) {
     res.json({ total: 0, byStatus: {}, auditedGuids: [], last5: [], error: String(e) });
+  }
+});
+
+// ── GET /api/downloads-status — scan downloads/ for PDF & MD status per GUID ──
+app.get("/api/downloads-status", (_req, res) => {
+  try {
+    const downloadsDir = path.join(process.cwd(), "downloads");
+    if (!fs.existsSync(downloadsDir)) {
+      res.json({ guids: [], summary: { total: 0, pdfsReady: 0, mdsReady: 0, bothReady: 0 } });
+      return;
+    }
+
+    const entries = fs.readdirSync(downloadsDir, { withFileTypes: true });
+    const guids: Array<{
+      guid: string;
+      hasPdf: boolean;
+      hasMd: boolean;
+      pdfCount: number;
+      pdfNames: string[];
+      mdPath: string | null;
+    }> = [];
+
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      // Skip helper dirs like MD/, PDF/
+      if (entry.name === "MD" || entry.name === "PDF") continue;
+
+      const guidDir = path.join(downloadsDir, entry.name);
+      const files = fs.readdirSync(guidDir);
+      const pdfs = files.filter(f => f.toLowerCase().endsWith(".pdf"));
+      const mdFile = files.find(f => f === `${entry.name}.md`);
+
+      guids.push({
+        guid: entry.name,
+        hasPdf: pdfs.length > 0,
+        hasMd: !!mdFile,
+        pdfCount: pdfs.length,
+        pdfNames: pdfs,
+        mdPath: mdFile ? path.join(guidDir, mdFile) : null,
+      });
+    }
+
+    guids.sort((a, b) => a.guid.localeCompare(b.guid));
+
+    const summary = {
+      total: guids.length,
+      pdfsReady: guids.filter(g => g.hasPdf).length,
+      mdsReady: guids.filter(g => g.hasMd).length,
+      bothReady: guids.filter(g => g.hasPdf && g.hasMd).length,
+    };
+
+    res.json({ guids, summary });
+  } catch (e) {
+    logger.error(`[SERVER] downloads-status error: ${e}`);
+    res.status(500).json({ error: String(e) });
   }
 });
 

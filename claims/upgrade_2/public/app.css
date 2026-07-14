@@ -26,7 +26,9 @@ main { display: grid; grid-template-columns: 340px 1fr; gap: 16px; padding: 16px
 #excel-info.hidden { display: none; }
 .btn-small { padding: 6px 12px; background: #1a237e; color: white; border: none; border-radius: 4px; font-size: 12px; cursor: pointer; }
 .btn-small:hover { background: #283593; }
-.btn-small:disabled { background: #ccc; cursor: not-allowed; }
+.btn-small.primary { background: #2e7d32; }
+.btn-small.primary:hover { background: #388e3c; }
+.btn-small.primary:disabled { background: #ccc; }
 
 #guid-list { flex: 1; overflow-y: auto; min-height: 0; }
 .guid-row { padding: 10px 14px; border-bottom: 1px solid #f0f0f0; cursor: pointer; font-size: 13px; transition: background 0.1s; display: flex; justify-content: space-between; align-items: center; }
@@ -70,3 +72,49 @@ footer code { background: #f0f0f0; padding: 1px 4px; border-radius: 2px; font-si
 #empty-state p { font-size: 16px; }
 
 .hidden { display: none !important; }
+
+/* Batch progress bar */
+#batch-progress { padding: 8px 12px; margin: 0 12px; }
+.progress-bar { width: 100%; height: 6px; background: #e0e0e0; border-radius: 3px; overflow: hidden; margin-bottom: 4px; }
+.progress-fill { height: 100%; background: #2e7d32; border-radius: 3px; transition: width 0.3s; width: 0%; }
+#progress-text { font-size: 11px; color: #666; }
+
+/* Downloads status bar */
+.dl-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  background: #fafafa;
+  border-bottom: 1px solid #e0e0e0;
+  font-size: 12px;
+  color: #555;
+}
+.dl-stat { white-space: nowrap; }
+.dl-stat span { font-weight: 700; color: #333; }
+.dl-sep { color: #ddd; }
+.dl-refresh {
+  margin-left: auto;
+  background: none;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  padding: 2px 8px;
+  cursor: pointer;
+  font-size: 12px;
+}
+.dl-refresh:hover { background: #eee; }
+
+/* GUID row file indicators */
+.guid-row .file-indicators {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 11px;
+}
+.guid-row .fi-pdf, .guid-row .fi-md {
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 10px;
+}
+.guid-row .fi-ok { color: #2e7d32; }
+.guid-row .fi-no { color: #ccc; }

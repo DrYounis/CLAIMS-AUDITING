@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>File Status — NPHIES Audit</title>
+<link rel="stylesheet" href="app.css">
+<style>
+  .summary-bar {
+    display: flex;
+    gap: 16px;
+    padding: 16px 20px;
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .summary-card {
+    flex: 1;
+    min-width: 120px;
+    text-align: center;
+    padding: 12px;
+    border-radius: 6px;
+    background: #f5f5f5;
+  }
+  .summary-card .num {
+    font-size: 28px;
+    font-weight: 700;
+    display: block;
+  }
+  .summary-card .label {
+    font-size: 12px;
+    color: #888;
+    margin-top: 4px;
+  }
+  .summary-card.ok { background: #e8f5e9; }
+  .summary-card.ok .num { color: #2e7d32; }
+  .summary-card.warn { background: #fff3e0; }
+  .summary-card.warn .num { color: #e65100; }
+  .summary-card.info { background: #e3f2fd; }
+  .summary-card.info .num { color: #1565c0; }
+
+  .table-wrap {
+    background: #fff;
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    overflow: hidden;
+  }
+  .table-wrap table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  .table-wrap th {
+    background: #1a237e;
+    color: #fff;
+    padding: 10px 14px;
+    text-align: left;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .table-wrap td {
+    padding: 8px 14px;
+    border-bottom: 1px solid #f0f0f0;
+  }
+  .table-wrap tr:hover td { background: #fafafa; }
+  .table-wrap .guid-cell {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    font-size: 12px;
+    color: #444;
+    max-width: 320px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chk { font-size: 18px; text-align: center; }
+  .chk.yes { color: #2e7d32; }
+  .chk.no  { color: #ccc; }
+  .pdf-count { font-size: 11px; color: #888; }
+
+  .toolbar {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 16px;
+  }
+  .toolbar h2 { font-size: 16px; font-weight: 600; }
+  .btn-refresh {
+    padding: 8px 18px;
+    background: #1a237e;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn-refresh:hover { background: #283593; }
+  .btn-refresh.spinning .refresh-icon { animation: spin 0.8s linear infinite; }
+  @keyframes spin { 100% { transform: rotate(360deg); } }
+
+  .nav-link {
+    color: #fff;
+    text-decoration: none;
+    font-size: 13px;
+    opacity: 0.8;
+    padding: 4px 10px;
+    border-radius: 4px;
+    transition: opacity 0.2s;
+  }
+  .nav-link:hover { opacity: 1; background: rgba(255,255,255,0.1); }
+  .nav-link.active { opacity: 1; background: rgba(255,255,255,0.15); }
+
+  .empty-state {
+    text-align: center;
+    padding: 48px 20px;
+    color: #999;
+  }
+  .empty-state .icon { font-size: 40px; margin-bottom: 12px; }
+  .empty-state p { font-size: 14px; }
+
+  .all-ready { color: #2e7d32; }
+  .has-missing { color: #e65100; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🏥 NPHIES Claims Audit</h1>
+  <a href="/" class="nav-link">Dashboard</a>
+  <a href="/status.html" class="nav-link active">File Status</a>
+  <span id="status-dot" class="dot idle"></span>
+  <span id="status-text">Ready</span>
+</header>
+
+<main style="display:block; max-width:1000px; margin:0 auto; padding:16px;">
+  <div class="toolbar">
+    <h2>📁 Downloads File Status</h2>
+    <button class="btn-refresh" id="refresh-btn" onclick="loadStatus()">
+      <span class="refresh-icon">🔄</span> Refresh
+    </button>
+  </div>
+
+  <div class="summary-bar" id="summary-bar">
+    <div class="summary-card info">
+      <span class="num" id="sum-total">—</span>
+      <span class="label">Total GUIDs</span>
+    </div>
+    <div class="summary-card ok" id="card-pdf">
+      <span class="num" id="sum-pdfs">—</span>
+      <span class="label">PDF Downloaded</span>
+    </div>
+    <div class="summary-card ok" id="card-md">
+      <span class="num" id="sum-mds">—</span>
+      <span class="label">MD Converted</span>
+    </div>
+    <div class="summary-card ok" id="card-both">
+      <span class="num" id="sum-both">—</span>
+      <span class="label">Fully Ready ✅</span>
+    </div>
+  </div>
+
+  <div class="table-wrap">
+    <div id="table-container">
+      <div class="empty-state">
+        <div class="icon">📂</div>
+        <p>Loading file status…</p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <span>File status refreshed on demand</span>
+  <span>•</span>
+  <span><code>downloads/{guid}/</code></span>
+</footer>
+
+<script>
+async function loadStatus() {
+  const btn = document.getElementById('refresh-btn');
+  btn.classList.add('spinning');
+  btn.disabled = true;
+
+  try {
+    const resp = await fetch('/api/downloads-status');
+    const data = await resp.json();
+
+    document.getElementById('sum-total').textContent = data.summary.total;
+    document.getElementById('sum-pdfs').textContent = data.summary.pdfsReady;
+    document.getElementById('sum-mds').textContent = data.summary.mdsReady;
+    document.getElementById('sum-both').textContent = data.summary.bothReady;
+
+    // Color the summary cards
+    const cardPdf = document.getElementById('card-pdf');
+    const cardMd = document.getElementById('card-md');
+    const cardBoth = document.getElementById('card-both');
+
+    cardPdf.className = 'summary-card ' + (data.summary.pdfsReady === data.summary.total ? 'ok' : 'warn');
+    cardMd.className = 'summary-card ' + (data.summary.mdsReady === data.summary.total ? 'ok' : 'warn');
+    cardBoth.className = 'summary-card ' + (data.summary.bothReady === data.summary.total ? 'ok' : 'warn');
+
+    if (data.guids.length === 0) {
+      document.getElementById('table-container').innerHTML = `
+        <div class="empty-state">
+          <div class="icon">📂</div>
+          <p>No GUID folders found in <code>downloads/</code></p>
+          <p style="font-size:12px;color:#bbb;margin-top:4px;">Run a download first to populate this view</p>
+        </div>`;
+    } else {
+      const allReady = data.summary.bothReady === data.summary.total;
+      let rows = data.guids.map(g => {
+        const pdfIcon = g.hasPdf
+          ? `<span class="chk yes" title="${g.pdfCount} PDF(s): ${g.pdfNames.join(', ')}">✅</span>`
+          : `<span class="chk no">❌</span>`;
+        const mdIcon = g.hasMd
+          ? `<span class="chk yes" title="MD ready">✅</span>`
+          : `<span class="chk no">❌</span>`;
+        const pdfDetail = g.hasPdf
+          ? `<span class="pdf-count">${g.pdfCount} file(s)</span>`
+          : `<span class="pdf-count" style="color:#c62828;">missing</span>`;
+        return `<tr>
+          <td class="guid-cell" title="${g.guid}">${g.guid}</td>
+          <td class="chk">${pdfIcon}</td>
+          <td style="font-size:11px;color:#888;">${pdfDetail}</td>
+          <td class="chk">${mdIcon}</td>
+        </tr>`;
+      }).join('');
+
+      document.getElementById('table-container').innerHTML = `
+        <table>
+          <thead>
+            <tr>
+              <th>GUID</th>
+              <th style="width:70px;text-align:center;">PDF</th>
+              <th style="width:80px;">Files</th>
+              <th style="width:70px;text-align:center;">MD</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>`;
+    }
+  } catch (e) {
+    document.getElementById('table-container').innerHTML = `
+      <div class="empty-state">
+        <div class="icon">⚠️</div>
+        <p>Failed to load status</p>
+        <p style="font-size:12px;color:#c62828;">${e.message}</p>
+      </div>`;
+  } finally {
+    btn.classList.remove('spinning');
+    btn.disabled = false;
+  }
+}
+
+// Load on page open
+loadStatus();
+</script>
+
+</body>
+</html>

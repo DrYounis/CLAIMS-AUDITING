@@ -18,6 +18,7 @@ program
   .option("--skip-pdf", "Skip downloading and analyzing PDF attachments", false)
   .option("--wet", "Wet mode: quick live test (--limit 1 --skip-pdf, visible browser)", false)
   .option("--download-pdfs", "Download all PDFs for all GUIDs in the Excel (batch mode)", false)
+  .option("--audit-all", "Run AI audit on all downloaded PDFs (batch mode, no browser)", false)
   .parse();
 
 const opts = program.opts();
@@ -46,6 +47,12 @@ async function main(): Promise<void> {
       // Batch PDF download mode
       config.browser.otpMode = "manual";
       await orchestrator.downloadAllPdfs(excelPath, opts.limit || 0);
+      return;
+    }
+
+    if (opts.auditAll) {
+      // Batch AI audit mode — no browser needed, just DeepSeek API
+      await orchestrator.auditAllPdfs(excelPath, opts.limit || 0);
       return;
     }
 

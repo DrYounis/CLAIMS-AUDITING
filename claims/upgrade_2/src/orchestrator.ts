@@ -1,9 +1,11 @@
 import { parseExcel } from "./excel/parser";
 import { NPHIESValidator } from "./validators/nphies";
 import { validateMedicalJustification } from "./validators/medical";
-import { analyzePdf } from "./pdf-reader";
+import { analyzePdf, extractPdfText } from "./pdf-reader";
+import { reviewDischargeReport } from "./ai-reviewer";
+import { appendAuditResult, generateMasterHtml } from "./output/html-report";
 import { writeAuditedExcel, AuditCellUpdate } from "./excel/output-writer";
-import { consoleLogger } from "./logger";
+import { logger } from "./logger";
 import { config } from "./config";
 import type { NPHIESResult, ClaimRow } from "./types";
 import path from "path";
@@ -44,15 +46,15 @@ export class Orchestrator {
       config.browser.headless = options.headless;
     }
 
-    consoleLogger.info("=".repeat(70));
-    consoleLogger.info("  CLAIMS AUDIT v2.0 — STEP-BY-STEP TEST");
-    consoleLogger.info("=".repeat(70));
+    logger.info("=".repeat(70));
+    logger.info("  CLAIMS AUDIT v2.0 — STEP-BY-STEP TEST");
+    logger.info("=".repeat(70));
 
     // Step 1: Read Excel
-    consoleLogger.info("\n[1/4] Parsing Excel file...");
+    logger.info("\n[1/4] Parsing Excel file...");
     const parsed = await parseExcel(options.excelPath);
     let { rows, uniqueBundles } = parsed;
-    consoleLogger.info(`  ${parsed.totalRows} rows, ${uniqueBundles.size} unique GUIDs`);
+    logger.info(`  ${parsed.totalRows} rows, ${uniqueBundles.size} unique GUIDs`);
 
     if (options.limit && options.limit > 0) {
       const keys = [...uniqueBundles.keys()].slice(0, options.limit);
@@ -65,17 +67,17 @@ export class Orchestrator {
       }
       rows = limitedRows;
       uniqueBundles = limitedBundles;
-      consoleLogger.info(`  Limited to ${options.limit} GUID(s)`);
+      logger.info(`  Limited to ${options.limit} GUID(s)`);
     }
 
     // Filter out already-audited rows (actualAdmDate already filled)
     const alreadyAudited = rows.filter(r => r.actualAdmDate && r.actualAdmDate.trim());
     const needsAudit = rows.filter(r => !r.actualAdmDate || !r.actualAdmDate.trim());
-    consoleLogger.info(`  Already audited (L filled): ${alreadyAudited.length} rows`);
-    consoleLogger.info(`  Needs audit (L blank): ${needsAudit.length} rows`);
+    logger.info(`  Already audited (L filled): ${alreadyAudited.length} rows`);
+    logger.info(`  Needs audit (L blank): ${needsAudit.length} rows`);
 
     if (needsAudit.length === 0) {
-      consoleLogger.info("\n  All rows already audited. Nothing to do.");
+      logger.info("\n  All rows already audited. Nothing to do.");
       return;
     }
 
@@ -90,34 +92,34 @@ export class Orchestrator {
     }
     uniqueBundles = auditBundles;
     rows = needsAudit;
-    consoleLogger.info(`  Unique GUIDs to process: ${uniqueBundles.size}`);
+    logger.info(`  Unique GUIDs to process: ${uniqueBundles.size}`);
 
     if (uniqueBundles.size === 0) {
-      consoleLogger.info("\n  No GUIDs to process. All rows either audited or missing GUIDs.");
+      logger.info("\n  No GUIDs to process. All rows either audited or missing GUIDs.");
       return;
     }
 
     if (dryRun) {
-      consoleLogger.info("\n[DRY RUN] Skipping browser.");
+      logger.info("\n[DRY RUN] Skipping browser.");
       return;
     }
 
     // Step 2: Launch browser
     this.nphies = new NPHIESValidator();
-    consoleLogger.info("\n[2/4] Launching NPHIES browser...");
+    logger.info("\n[2/4] Launching NPHIES browser...");
     await this.nphies.launch();
 
     // Step 3: Login
-    consoleLogger.info("\n[3/4] Logging into NPHIES portal...");
+    logger.info("\n[3/4] Logging into NPHIES portal...");
     await this.nphies.login();
 
     // Give browser time to stabilize after login
-    consoleLogger.info("\n  >> Waiting 10 seconds for page to stabilize...");
+    logger.info("\n  >> Waiting 10 seconds for page to stabilize...");
     await this.nphies!.waitForStable(10000);
-    consoleLogger.info("  >> Login complete! Auto-starting search...");
+    logger.info("  >> Login complete! Auto-starting search...");
 
     // Step 4: Search for each GUID
-    consoleLogger.info("\n[4/5] Searching GUIDs on NPHIES...");
+    logger.info("\n[4/5] Searching GUIDs on NPHIES...");
     const searchResults = new Map<string, NPHIESResult>();
     let guidIdx = 0;
     for (const [guidKey, group] of uniqueBundles) {
@@ -126,24 +128,24 @@ export class Orchestrator {
       const guid = row.guid || row.bundleId;
 
       if (!guid) {
-        consoleLogger.warn(`  Skipping row ${row.rowNumber}: no GUID`);
+        logger.warn(`  Skipping row ${row.rowNumber}: no GUID`);
         continue;
       }
 
-      consoleLogger.info(`\n  GUID ${guidIdx}/${uniqueBundles.size}: ${guid}`);
+      logger.info(`\n  GUID ${guidIdx}/${uniqueBundles.size}: ${guid}`);
 
       try {
         const result = await this.nphies!.searchByGuid(guid);
         searchResults.set(guidKey, result);
-        consoleLogger.info(`  Result: ${result.status}`);
-        if (result.admissionDate) consoleLogger.info(`  Admission: ${result.admissionDate}`);
-        if (result.dischargeDate) consoleLogger.info(`  Discharge: ${result.dischargeDate}`);
-        if (result.fileNumber) consoleLogger.info(`  File #: ${result.fileNumber}`);
+        logger.info(`  Result: ${result.status}`);
+        if (result.admissionDate) logger.info(`  Admission: ${result.admissionDate}`);
+        if (result.dischargeDate) logger.info(`  Discharge: ${result.dischargeDate}`);
+        if (result.fileNumber) logger.info(`  File #: ${result.fileNumber}`);
         if (result.downloadedDocs.length > 0) {
-          consoleLogger.info(`  Medical docs: ${result.downloadedDocs.length}`);
+          logger.info(`  Medical docs: ${result.downloadedDocs.length}`);
         }
       } catch (e) {
-        consoleLogger.warn(`  Search error: ${e}`);
+        logger.warn(`  Search error: ${e}`);
       }
 
       if (guidIdx < uniqueBundles.size) {
@@ -152,14 +154,14 @@ export class Orchestrator {
     }
 
     // ---- Step 5: Audit Processing & Excel Output ----
-    consoleLogger.info("\n[5/5] Processing audit results...");
+    logger.info("\n[5/5] Processing audit results...");
 
     const updates: AuditCellUpdate[] = [];
     const outputDir = path.join(process.cwd(), "output");
     fs.mkdirSync(outputDir, { recursive: true });
 
     // ----- 5a: Visa Logic -----
-    consoleLogger.info("\n  --- VISA CHECK ---");
+    logger.info("\n  --- VISA CHECK ---");
     // Group rows by nationality ID
     const byNationalId = new Map<string, ClaimRow[]>();
     for (const row of rows) {
@@ -182,7 +184,7 @@ export class Orchestrator {
           guidCount: uniqueGuids.size,
           rows: natRows.map(r => r.rowNumber),
         });
-        consoleLogger.info(`  Nationality ID ${natId}: ${uniqueGuids.size} GUIDs → needs visa check`);
+        logger.info(`  Nationality ID ${natId}: ${uniqueGuids.size} GUIDs → needs visa check`);
 
         for (const row of natRows) {
           // Check if GMS Visa # (column 42) is filled — check original Excel
@@ -197,11 +199,11 @@ export class Orchestrator {
     let insertColumn: { afterColumn: number; header: string } | undefined;
     if (needsVisaColumn) {
       insertColumn = { afterColumn: 42, header: "Visa Creation Status" };
-      consoleLogger.info("  Visa Creation column will be inserted after column 42 (GMS Visa #).");
+      logger.info("  Visa Creation column will be inserted after column 42 (GMS Visa #).");
     }
 
     // ----- 5b: Medical Audit per claim row -----
-    consoleLogger.info("\n  --- MEDICAL AUDIT PER ROW ---");
+    logger.info("\n  --- MEDICAL AUDIT PER ROW ---");
 
     for (const row of rows) {
       const guid = row.guid || row.bundleId;
@@ -210,19 +212,19 @@ export class Orchestrator {
       // Medical File Number — column J (10)
       if (result?.fileNumber) {
         updates.push({ excelRow: row.rowNumber, column: 10, value: result.fileNumber });
-        consoleLogger.info(`  Row ${row.rowNumber}: Medical File # → ${result.fileNumber}`);
+        logger.info(`  Row ${row.rowNumber}: Medical File # → ${result.fileNumber}`);
       }
 
       // Actual Admission Date — column L (12)
       if (result?.admissionDate) {
         updates.push({ excelRow: row.rowNumber, column: 12, value: result.admissionDate });
-        consoleLogger.info(`  Row ${row.rowNumber}: Admission Date → ${result.admissionDate}`);
+        logger.info(`  Row ${row.rowNumber}: Admission Date → ${result.admissionDate} (was ${row.admissionDate || "empty"})`);
       }
 
       // Discharge Date — column N (14): correct if wrong
       if (result?.dischargeDate && result.dischargeDate !== row.dischargeDate) {
         updates.push({ excelRow: row.rowNumber, column: 14, value: result.dischargeDate });
-        consoleLogger.info(`  Row ${row.rowNumber}: Discharge Date corrected → ${result.dischargeDate} (was ${row.dischargeDate})`);
+        logger.info(`  Row ${row.rowNumber}: Discharge Date corrected → ${result.dischargeDate} (was ${row.dischargeDate})`);
       }
 
       // Analyze PDFs for this GUID — download ALL, find medical data
@@ -249,7 +251,7 @@ export class Orchestrator {
               deathConfirmed = true;
             }
           } catch (e) {
-            consoleLogger.warn(`  Row ${row.rowNumber}: PDF analysis failed: ${e}`);
+            logger.warn(`  Row ${row.rowNumber}: PDF analysis failed: ${e}`);
           }
         }
 
@@ -263,17 +265,17 @@ export class Orchestrator {
         const descInPdf = excelDesc.length > 2 ? pdfLower.includes(excelDesc.slice(0, 10)) : false;
 
         if (allDiagnoses.length > 0 || allProcedures.length > 0) {
-          consoleLogger.info(`  Row ${row.rowNumber}: PDF data — Dx: [${allDiagnoses.join(", ")}], Proc: [${allProcedures.join(", ")}]`);
+          logger.info(`  Row ${row.rowNumber}: PDF data — Dx: [${allDiagnoses.join(", ")}], Proc: [${allProcedures.join(", ")}]`);
         }
         if (excelIcd) {
-          consoleLogger.info(`  Row ${row.rowNumber}: ICD-10 '${row.icd10Code}' ${icdInPdf ? '✅ found in PDF' : '⚠️ NOT in PDF'}`);
+          logger.info(`  Row ${row.rowNumber}: ICD-10 '${row.icd10Code}' ${icdInPdf ? '✅ found in PDF' : '⚠️ NOT in PDF'}`);
         }
       }
 
       // Death detection — column AQ (43)
       if (deathConfirmed) {
         updates.push({ excelRow: row.rowNumber, column: 43, value: "death" });
-        consoleLogger.info(`  Row ${row.rowNumber}: DEATH confirmed → marked in column AQ`);
+        logger.info(`  Row ${row.rowNumber}: DEATH confirmed → marked in column AQ`);
       }
 
       // Medical Justification → Qty Approved & Rejection Reason
@@ -293,16 +295,16 @@ export class Orchestrator {
         // Write rejection reason — column AL (38)
         const reason = `Medically not justified: ${medResult.notes}`;
         updates.push({ excelRow: row.rowNumber, column: 38, value: reason });
-        consoleLogger.info(`  Row ${row.rowNumber}: ❌ INVALID — Qty Approved → 0, Reason: ${medResult.notes}`);
+        logger.info(`  Row ${row.rowNumber}: ❌ INVALID — Qty Approved → 0, Reason: ${medResult.notes}`);
       } else if (medResult.status === "PARTIALLY_VALID") {
         // Adjust Qty Approved — column AH (34): reduce by 50% as partial
         const adjusted = Math.round(qtyApprovedNum * 0.5);
         updates.push({ excelRow: row.rowNumber, column: 34, value: adjusted });
         const reason = `Partially justified: ${medResult.notes}`;
         updates.push({ excelRow: row.rowNumber, column: 38, value: reason });
-        consoleLogger.info(`  Row ${row.rowNumber}: ⚠️ PARTIAL — Qty Approved → ${adjusted}, Reason: ${medResult.notes}`);
+        logger.info(`  Row ${row.rowNumber}: ⚠️ PARTIAL — Qty Approved → ${adjusted}, Reason: ${medResult.notes}`);
       } else {
-        consoleLogger.info(`  Row ${row.rowNumber}: ✅ VALID — ${medResult.notes}`);
+        logger.info(`  Row ${row.rowNumber}: ✅ VALID — ${medResult.notes}`);
       }
     }
 
@@ -314,21 +316,21 @@ export class Orchestrator {
     }
 
     // ----- 5d: Write output Excel -----
-    consoleLogger.info(`\n  Writing audited Excel with ${updates.length} cell updates...`);
+    logger.info(`\n  Writing audited Excel with ${updates.length} cell updates...`);
     try {
       await writeAuditedExcel(updates, {
         sourcePath: options.excelPath,
         outputDir,
         insertColumn,
       });
-      consoleLogger.info("  ✅ Audited Excel saved to output/");
+      logger.info("  ✅ Audited Excel saved to output/");
     } catch (e) {
-      consoleLogger.error(`  Excel write failed: ${e}`);
+      logger.error(`  Excel write failed: ${e}`);
     }
 
-    consoleLogger.info("\n========================================");
-    consoleLogger.info("  DONE. Browser left open for inspection.");
-    consoleLogger.info("========================================\n");
+    logger.info("\n========================================");
+    logger.info("  DONE. Browser left open for inspection.");
+    logger.info("========================================\n");
 
     if (options.keepOpen) {
       await prompt("\nPress Enter to close browser...");
@@ -341,17 +343,16 @@ export class Orchestrator {
    */
   async downloadAllPdfs(excelPath: string, limit?: number): Promise<void> {
     // Parse Excel
-    consoleLogger.info("\n========================================");
-    consoleLogger.info("  BATCH PDF DOWNLOAD");
-    consoleLogger.info("========================================");
-    consoleLogger.info(`  Parsing Excel: ${excelPath}`);
+    logger.info("\n========================================");
+    logger.info("  BATCH PDF DOWNLOAD");
+    logger.info("========================================");
+    logger.info(`  Parsing Excel: ${excelPath}`);
     const { parseExcel } = require("./excel/parser");
     const parsed = await parseExcel(excelPath);
     
     let guids = [...new Set(parsed.rows.map((r: any) => r.guid || r.bundleId).filter(Boolean))] as string[];
-    if (limit && limit > 0) guids = guids.slice(0, limit);
 
-    consoleLogger.info(`  ${guids.length} unique GUIDs to process`);
+    logger.info(`  ${guids.length} unique GUIDs in Excel`);
 
     // Check which GUIDs already have PDFs
     const DOWNLOAD_DIR = path.join(process.cwd(), "downloads");
@@ -370,19 +371,24 @@ export class Orchestrator {
       toDownload.push(guid);
     }
 
-    consoleLogger.info(`  Already downloaded: ${alreadyDownloaded.length}`);
-    consoleLogger.info(`  Need to download:   ${toDownload.length}`);
+    // Apply limit AFTER filtering — only count GUIDs that actually need downloading
+    if (limit && limit > 0 && toDownload.length > limit) {
+      toDownload.splice(limit);
+    }
+
+    logger.info(`  Already downloaded: ${alreadyDownloaded.length}`);
+    logger.info(`  Need to download:   ${toDownload.length}`);
 
     if (toDownload.length === 0) {
-      consoleLogger.info("\n  All PDFs already downloaded. Nothing to do.");
+      logger.info("\n  All PDFs already downloaded. Nothing to do.");
       return;
     }
 
     // Launch browser + login
     this.nphies = new NPHIESValidator();
-    consoleLogger.info("\n  Launching browser...");
+    logger.info("\n  Launching browser...");
     await this.nphies.launch();
-    consoleLogger.info("  Logging in...");
+    logger.info("  Logging in...");
     await this.nphies.login();
     await this.nphies.waitForStable(10000);
 
@@ -396,24 +402,24 @@ export class Orchestrator {
       const guid = toDownload[i];
       const progress = `[${i + 1}/${toDownload.length}]`;
       
-      consoleLogger.info(`\n${progress} GUID: ${guid}`);
+      logger.info(`\n${progress} GUID: ${guid}`);
 
       try {
         const result = await this.nphies.searchByGuid(guid);
         if (result.status === "FOUND") {
           downloaded++;
           const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
-          consoleLogger.info(`${progress} ✅ Downloaded — ${downloaded} ok, ${failed} failed, ${skipped} skipped (${elapsed}s)`);
+          logger.info(`${progress} ✅ Downloaded — ${downloaded} ok, ${failed} failed, ${skipped} skipped (${elapsed}s)`);
         } else if (result.status === "NOT_FOUND") {
           skipped++;
-          consoleLogger.info(`${progress} ⚠️ Not found on NPHIES`);
+          logger.info(`${progress} ⚠️ Not found on NPHIES`);
         } else {
           failed++;
-          consoleLogger.info(`${progress} ❌ Error: ${result.status}`);
+          logger.info(`${progress} ❌ Error: ${result.status}`);
         }
       } catch (e) {
         failed++;
-        consoleLogger.info(`${progress} ❌ Exception: ${String(e).slice(0, 100)}`);
+        logger.info(`${progress} ❌ Exception: ${String(e).slice(0, 100)}`);
       }
 
       // Short delay between GUIDs
@@ -421,11 +427,176 @@ export class Orchestrator {
     }
 
     const totalTime = ((Date.now() - startTime) / 1000).toFixed(0);
-    consoleLogger.info("\n========================================");
-    consoleLogger.info(`  DOWNLOAD COMPLETE — ${totalTime}s`);
-    consoleLogger.info(`  ✅ Downloaded: ${downloaded}`);
-    consoleLogger.info(`  ❌ Failed:     ${failed}`);
-    consoleLogger.info(`  ⚠️ Skipped:    ${skipped}`);
-    consoleLogger.info("========================================\n");
+    logger.info("\n========================================");
+    logger.info(`  DOWNLOAD COMPLETE — ${totalTime}s`);
+    logger.info(`  ✅ Downloaded: ${downloaded}`);
+    logger.info(`  ❌ Failed:     ${failed}`);
+    logger.info(`  ⚠️ Skipped:    ${skipped}`);
+    logger.info("========================================\n");
+  }
+
+  /** Run AI audit on all downloaded PDFs — no browser required */
+  async auditAllPdfs(excelPath: string, limit?: number): Promise<void> {
+    const { parseExcel } = require("./excel/parser");
+    const OUTPUT_DIR = path.join(process.cwd(), "output", "output-1");
+    fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+
+    logger.info("\n========================================");
+    logger.info("  BATCH AI AUDIT");
+    logger.info("========================================");
+
+    // Parse Excel to get claim items and dates for each GUID
+    logger.info(`  Parsing Excel: ${excelPath}`);
+    const parsed = await parseExcel(excelPath);
+
+    // Build a map: GUID → { items, admissionDate, dischargeDate, icd10 }
+    const guidMap = new Map<string, { items: any[]; admissionDate: string; dischargeDate: string; icd10: string }>();
+    for (const row of parsed.rows) {
+      const guid = row.guid || row.bundleId;
+      if (!guid) continue;
+      if (!guidMap.has(guid)) {
+        guidMap.set(guid, { items: [], admissionDate: row.admissionDate || "", dischargeDate: row.dischargeDate || "", icd10: row.icd10Code || row.primaryIcd || "" });
+      }
+      guidMap.get(guid)!.items.push({
+        itemCode: row.itemCode, itemDescription: row.itemDescription,
+        qtyApproved: row.qtyApproved ?? "1", netApproved: row.netApproved ?? "0",
+      });
+    }
+
+    // Scan downloads for GUIDs with PDFs
+    const DOWNLOAD_DIR = path.join(process.cwd(), "downloads");
+    const guidsWithPdfs: string[] = [];
+    if (fs.existsSync(DOWNLOAD_DIR)) {
+      for (const entry of fs.readdirSync(DOWNLOAD_DIR)) {
+        const dir = path.join(DOWNLOAD_DIR, entry);
+        if (!fs.statSync(dir).isDirectory()) continue;
+        const pdfs = fs.readdirSync(dir).filter(f => f.endsWith(".pdf"));
+        if (pdfs.length > 0) guidsWithPdfs.push(entry);
+      }
+    }
+
+    logger.info(`  GUIDs with PDFs: ${guidsWithPdfs.length}`);
+
+    // Filter to GUIDs that exist in the Excel
+    const toAudit = guidsWithPdfs.filter(g => guidMap.has(g));
+    logger.info(`  GUIDs in Excel + have PDFs: ${toAudit.length}`);
+
+    // Skip already audited (check NDJSON for existing entries)
+    const ndjsonPath = path.join(OUTPUT_DIR, "audit-log.ndjson");
+    const alreadyAudited = new Set<string>();
+    if (fs.existsSync(ndjsonPath)) {
+      const lines = fs.readFileSync(ndjsonPath, "utf-8").split("\n").filter(Boolean);
+      for (const line of lines) {
+        try {
+          const entry = JSON.parse(line);
+          if (entry.guid) alreadyAudited.add(entry.guid);
+        } catch {}
+      }
+    }
+
+    const pending = toAudit.filter(g => !alreadyAudited.has(g));
+    logger.info(`  Already audited: ${alreadyAudited.size}`);
+    logger.info(`  Pending: ${pending.length}`);
+
+    // Apply limit
+    let finalList = pending;
+    if (limit && limit > 0 && finalList.length > limit) {
+      finalList = finalList.slice(0, limit);
+      logger.info(`  Limited to: ${limit}`);
+    }
+
+    if (finalList.length === 0) {
+      logger.info("\n  Nothing to audit. All done.");
+      return;
+    }
+
+    const runId = `batch-${new Date().toISOString().replace(/:/g, "-").slice(0, 19)}`;
+    logger.info(`  Run ID: ${runId}`);
+    logger.info(`  Processing ${finalList.length} claims...\n`);
+
+    let done = 0;
+    let ok = 0;
+    let failed = 0;
+    const startTime = Date.now();
+
+    for (const guid of finalList) {
+      done++;
+      const progress = `[${done}/${finalList.length}]`;
+      logger.info(`${progress} GUID: ${guid}`);
+
+      const pdfDir = path.join(DOWNLOAD_DIR, guid);
+      const pdfs = fs.readdirSync(pdfDir).filter(f => f.endsWith(".pdf"));
+      const pdfPath = path.join(pdfDir, pdfs[0]);
+      const mdPath = path.join(pdfDir, `${guid}.md`);
+
+      try {
+        // Extract PDF → MD
+        const mdText = await extractPdfText(pdfPath);
+        fs.writeFileSync(mdPath, mdText, "utf-8");
+        logger.info(`  MD extracted: ${mdText.length} chars`);
+
+        // Build claim rows
+        const data = guidMap.get(guid)!;
+        const claimRows = data.items.map((item: any, i: number) => ({
+          rowNumber: i + 2,
+          bundleId: guid,
+          nationalId: "",
+          provider: "",
+          serviceCategory: "MOH",
+          itemCode: item.itemCode,
+          itemDescription: item.itemDescription,
+          qtyClaimed: item.qtyApproved ?? "1",
+          qtyApproved: item.qtyApproved ?? "1",
+          netApproved: item.netApproved ?? "0",
+          icd10Code: data.icd10,
+          admissionDate: data.admissionDate,
+          dischargeDate: data.dischargeDate,
+          actualAdmDate: "",
+          reasonCode: "",
+          reasonDesc: "",
+          doctorRemark: "",
+          guid,
+        }));
+
+        // Run AI audit
+        const result = await reviewDischargeReport(mdPath, claimRows);
+
+        // Save result
+        try {
+          appendAuditResult(result, runId, guid, {
+            admissionDate: data.admissionDate,
+            dischargeDate: data.dischargeDate,
+            icd10: data.icd10,
+            items: data.items,
+          }, OUTPUT_DIR);
+        } catch (e) {
+          logger.error(`  ❌ Failed to save audit result: ${String(e).slice(0, 200)}`);
+        }
+
+        ok++;
+        const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
+        logger.info(`  ✅ ${result.justification} — File #${result.fileNumber} — ${result.items.filter(i => i.justified).length}/${result.items.length} justified (${elapsed}s)`);
+      } catch (e) {
+        failed++;
+        logger.error(`  ❌ ${String(e).slice(0, 150)}`);
+      }
+    }
+
+    // Generate HTML report
+    try {
+      generateMasterHtml(OUTPUT_DIR, runId);
+      logger.info("\n  HTML report generated.");
+    } catch (e) {
+      logger.error(`  HTML report generation failed: ${String(e).slice(0, 200)}`);
+    }
+
+    const totalTime = ((Date.now() - startTime) / 1000).toFixed(0);
+    logger.info("\n========================================");
+    logger.info(`  AUDIT COMPLETE — ${totalTime}s`);
+    logger.info(`  Run ID: ${runId}`);
+    logger.info(`  ✅ OK: ${ok}`);
+    logger.info(`  ❌ Failed: ${failed}`);
+    logger.info(`  Output: ${OUTPUT_DIR}`);
+    logger.info("========================================\n");
   }
 }
